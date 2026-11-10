@@ -1,4 +1,4 @@
-const CACHE_NAME = "family-tree-v3";
+const CACHE_NAME = "family-tree-v4";
 const CORE_ASSETS = [
   "./",
   "index.html",

@@ -31,7 +31,7 @@ const db = getFirestore(fbApp);
   // live geocoding API. Seeded with Tamil Nadu towns, major Indian cities,
   // and common diaspora destinations. Add more here as new places appear.
   const PLACE_COORDS = {
-    "thiruthangal": [9.4667, 77.7333],
+    "thiruthangal": [9.4776, 77.8062],
     "sivakasi": [9.4491, 77.7962],
     "rajapalayam": [9.4520, 77.5540],
     "virudhunagar": [9.5851, 77.9573],
@@ -91,14 +91,64 @@ const db = getFirestore(fbApp);
     "uae": [23.4241, 53.8478],
   };
 
+  // Offline fallback only: most specific comma-separated part first ("Chennai"
+  // before "Tamil Nadu"), then whole-word matches, so "Indianapolis" can't hit "india".
   function geocodePlace(text) {
     if (!text) return null;
-    const t = text.toLowerCase();
+    const has = (k) => Object.prototype.hasOwnProperty.call(PLACE_COORDS, k);
+    const parts = text.toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
+    for (const part of parts) if (has(part)) return PLACE_COORDS[part];
     const keys = Object.keys(PLACE_COORDS).sort((a, b) => b.length - a.length);
-    for (const k of keys) {
-      if (t.includes(k)) return PLACE_COORDS[k];
+    for (const part of parts) {
+      for (const k of keys) {
+        if (new RegExp("\\b" + k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b").test(part)) return PLACE_COORDS[k];
+      }
     }
     return null;
+  }
+
+  // Online lookup via OpenStreetMap's Nominatim, used when a place is saved or
+  // imported (never on page load). Results are cached and requests are spaced
+  // at 1/second, per Nominatim's usage policy.
+  const GEOCACHE_KEY = "familyTreeGeocache";
+  const SETTLEMENT_TYPES = new Set(["city", "town", "village", "suburb", "hamlet", "locality", "neighbourhood"]);
+  let geocacheMem = null;
+  let lastGeocodeAt = 0;
+
+  function geocacheLoad() {
+    if (geocacheMem) return geocacheMem;
+    try { geocacheMem = JSON.parse(localStorage.getItem(GEOCACHE_KEY) || "{}"); } catch (e) { geocacheMem = {}; }
+    return geocacheMem;
+  }
+
+  async function geocodeOnline(text) {
+    const key = (text || "").trim().toLowerCase();
+    if (!key) return null;
+    const cache = geocacheLoad();
+    if (Object.prototype.hasOwnProperty.call(cache, key)) return cache[key];
+    const wait = Math.max(0, lastGeocodeAt + 1100 - Date.now());
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    lastGeocodeAt = Date.now();
+    try {
+      const res = await fetch("https://nominatim.openstreetmap.org/search?" + new URLSearchParams({ q: text.trim(), format: "json", limit: "5" }));
+      if (!res.ok) return null;
+      const results = await res.json();
+      const pick = results.find((r) => r.class === "place" && SETTLEMENT_TYPES.has(r.type)) || results[0];
+      const out = pick ? { lat: parseFloat(pick.lat), lon: parseFloat(pick.lon), label: pick.display_name } : null;
+      cache[key] = out;
+      try { localStorage.setItem(GEOCACHE_KEY, JSON.stringify(cache)); } catch (e) {}
+      return out;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function coordsFor(p, which) {
+    const text = which === "birth" ? p.birthPlace : p.residence;
+    const stored = which === "birth" ? p.birthCoords : p.residenceCoords;
+    if (!text) return null;
+    if (stored && typeof stored.lat === "number" && typeof stored.lon === "number") return [stored.lat, stored.lon];
+    return geocodePlace(text);
   }
 
   let PEOPLE = {};
@@ -917,10 +967,9 @@ const db = getFirestore(fbApp);
 
     Object.values(PEOPLE).forEach((p) => {
       const entries = [];
-      if ((mapMode === "both" || mapMode === "birth") && p.birthPlace) entries.push({ place: p.birthPlace, tag: "born" });
-      if ((mapMode === "both" || mapMode === "residence") && p.residence) entries.push({ place: p.residence, tag: "lives" });
-      entries.forEach(({ place, tag }) => {
-        const coords = geocodePlace(place);
+      if ((mapMode === "both" || mapMode === "birth") && p.birthPlace) entries.push({ place: p.birthPlace, tag: "born", coords: coordsFor(p, "birth") });
+      if ((mapMode === "both" || mapMode === "residence") && p.residence) entries.push({ place: p.residence, tag: "lives", coords: coordsFor(p, "residence") });
+      entries.forEach(({ place, tag, coords }) => {
         if (!coords) { unplaced.add(place); return; }
         const key = coords[0] + "," + coords[1];
         if (!buckets[key]) buckets[key] = { lat: coords[0], lon: coords[1], people: [], places: new Set() };
@@ -934,8 +983,8 @@ const db = getFirestore(fbApp);
         className: "",
         html: `<div class="map-pin-marker">${bucket.people.length > 1 ? `<span class="mp-count">${bucket.people.length}</span>` : ""}</div>`,
         iconSize: [26, 26],
-        iconAnchor: [13, 26],
-        popupAnchor: [0, -26],
+        iconAnchor: [13, 31],
+        popupAnchor: [0, -31],
       });
       const marker = L.marker([bucket.lat, bucket.lon], { icon }).addTo(map);
 
@@ -1102,10 +1151,14 @@ const db = getFirestore(fbApp);
     let longestMarriage = null;
     const seenPairs = new Set();
     const currentYear = new Date().getFullYear();
+    let birthFilled = 0, residenceFilled = 0, onMap = 0;
 
     people.forEach((p) => {
       genderCounts[p.gender === "m" ? "m" : p.gender === "f" ? "f" : "u"]++;
       if (p.deceased) deceasedCount++; else livingCount++;
+      if (p.birthPlace) birthFilled++;
+      if (!p.deceased && p.residence) residenceFilled++;
+      if (coordsFor(p, "birth") || coordsFor(p, "residence")) onMap++;
 
       const by = yearOf(p.birthDate);
       if (p.deceased) {
@@ -1148,7 +1201,7 @@ const db = getFirestore(fbApp);
     const generationSpan = genValues.length ? (Math.max(...genValues) - Math.min(...genValues) + 1) : 0;
 
     return {
-      total, genderCounts, livingCount, deceasedCount,
+      total, genderCounts, livingCount, deceasedCount, birthFilled, residenceFilled, onMap,
       avgLifespan: lifespanCount ? (lifespanSum / lifespanCount) : null,
       oldestLiving, oldestLivingAge,
       topFirstNames: topNames(firstNameCounts, 5),
@@ -1241,6 +1294,9 @@ const db = getFirestore(fbApp);
     grid.appendChild(tile(stats.livingCount, "Living"));
     grid.appendChild(tile(stats.deceasedCount, "Deceased"));
     grid.appendChild(tile(stats.generationSpan, "Generations spanned"));
+    grid.appendChild(tile(`${stats.birthFilled} / ${stats.total}`, "Birthplace filled in"));
+    grid.appendChild(tile(`${stats.residenceFilled} / ${stats.livingCount}`, "Living people with a residence"));
+    grid.appendChild(tile(stats.onMap, "People shown on the map"));
     grid.appendChild(tile(stats.avgLifespan ? Math.round(stats.avgLifespan) : "—", "Average lifespan (yrs)"));
     grid.appendChild(tile(
       `${stats.genderCounts.f} / ${stats.genderCounts.m}`,
@@ -1599,6 +1655,7 @@ const db = getFirestore(fbApp);
     if (!el) return;
     el.innerHTML = `Signed in as<br><strong>${currentUserEmail || ""}</strong><br>${isApprover ? "Approver" : "Viewer (edits need approval)"}`;
     document.getElementById("btn-manage-access").classList.toggle("hidden", !isApprover);
+    document.getElementById("btn-import-places").classList.toggle("hidden", !isApprover);
     document.getElementById("tab-pending").classList.toggle("hidden", !isApprover);
     document.getElementById("tab-pending-mobile").classList.toggle("hidden", !isApprover);
   }
@@ -1913,7 +1970,17 @@ const db = getFirestore(fbApp);
     actions.className = "edit-actions";
     const saveBtn = document.createElement("button");
     saveBtn.className = "edit-btn-primary"; saveBtn.type = "button"; saveBtn.textContent = "Save";
-    saveBtn.addEventListener("click", () => {
+    saveBtn.addEventListener("click", async () => {
+      saveBtn.disabled = true;
+      saveBtn.textContent = "Saving…";
+      for (const [textKey, coordsKey] of [["birthPlace", "birthCoords"], ["residence", "residenceCoords"]]) {
+        const text = (draft[textKey] || "").trim();
+        if (!text) { draft[coordsKey] = null; continue; }
+        if (text !== (p[textKey] || "").trim() || !draft[coordsKey]) {
+          const g = await geocodeOnline(text);
+          draft[coordsKey] = g ? { lat: g.lat, lon: g.lon } : null;
+        }
+      }
       Object.assign(p, draft);
       markDirty(id);
       refreshAfterEdit(isNew ? `Add ${fullName(p)}` : `Edit ${fullName(p)}`);
@@ -2045,6 +2112,168 @@ const db = getFirestore(fbApp);
   document.getElementById("btn-export-data").addEventListener("click", () => {
     document.getElementById("tools-menu").classList.add("hidden");
     openExportPanel();
+  });
+
+  // ---------------- Import places from spreadsheet (approvers) ----------------
+
+  function loadSheetJS() {
+    if (window.XLSX) return Promise.resolve(window.XLSX);
+    return new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+      s.onload = () => resolve(window.XLSX);
+      s.onerror = () => reject(new Error("Could not load the spreadsheet reader. Check your connection and try again."));
+      document.head.appendChild(s);
+    });
+  }
+
+  function showImportPanel(build) {
+    currentModalId = null;
+    document.getElementById("modal-edit").style.display = "none";
+    const body = document.getElementById("modal-body");
+    body.innerHTML = "";
+    build(body);
+    document.getElementById("detail-modal").classList.remove("hidden");
+  }
+
+  function showImportMessage(title, text) {
+    showImportPanel((body) => {
+      const h = document.createElement("div");
+      h.className = "modal-title";
+      h.textContent = title;
+      body.appendChild(h);
+      const note = document.createElement("div");
+      note.className = "edit-note";
+      note.textContent = text;
+      body.appendChild(note);
+    });
+  }
+
+  async function importPlacesFromFile(file) {
+    if (!isApprover) { alert("Only approvers can import places."); return; }
+    showImportMessage("Importing places", "Reading the spreadsheet…");
+
+    let rows;
+    try {
+      const XLSX = await loadSheetJS();
+      const wb = XLSX.read(await file.arrayBuffer(), { type: "array" });
+      const ws = wb.Sheets["Fill in places"] || wb.Sheets[wb.SheetNames[0]];
+      rows = XLSX.utils.sheet_to_json(ws, { defval: "" });
+    } catch (e) {
+      showImportMessage("Import failed", "Could not read that file: " + e.message);
+      return;
+    }
+
+    const changes = [];
+    let unmatched = 0;
+    rows.forEach((r) => {
+      const id = String(r["ID"] || "").trim();
+      if (!id) return;
+      const person = PEOPLE[id];
+      if (!person) { unmatched += 1; return; }
+      const birth = String(r["Birthplace"] || "").trim();
+      const res = String(r["Currently residing in"] || "").trim();
+      const birthChanged = birth && birth !== (person.birthPlace || "").trim();
+      const resChanged = res && res !== (person.residence || "").trim();
+      if (birthChanged || resChanged) {
+        changes.push({ id, person, birth: birthChanged ? birth : null, res: resChanged ? res : null });
+      }
+    });
+
+    if (!changes.length) {
+      showImportMessage("Nothing to import", unmatched
+        ? `No new places found, and ${unmatched} row(s) had an ID that isn't in the tree. Make sure you didn't change the ID column.`
+        : "No new or changed places found in that file. (Blank cells are ignored, so existing data is never wiped.)");
+      return;
+    }
+
+    const places = Array.from(new Set(changes.flatMap((c) => [c.birth, c.res]).filter(Boolean)));
+    const resolved = {};
+    for (let i = 0; i < places.length; i++) {
+      showImportMessage("Importing places", `Looking up places on the map… ${i + 1} of ${places.length}`);
+      resolved[places[i]] = await geocodeOnline(places[i]);
+    }
+    const notFound = places.filter((pl) => !resolved[pl]);
+
+    showImportPanel((body) => {
+      const h = document.createElement("div");
+      h.className = "modal-title";
+      h.textContent = "Review before saving";
+      body.appendChild(h);
+
+      const note = document.createElement("div");
+      note.className = "edit-note";
+      note.textContent = `${changes.length} people will be updated. ${places.length} places looked up; ${notFound.length} could not be found on the map` +
+        (notFound.length ? " (they'll still be saved as text, just without a pin — check the spelling)." : ".") +
+        (unmatched ? ` ${unmatched} row(s) skipped (unknown ID).` : "");
+      body.appendChild(note);
+
+      const list = document.createElement("div");
+      list.style.maxHeight = "320px";
+      list.style.overflowY = "auto";
+      changes.forEach((c) => {
+        [["Born", c.birth], ["Lives", c.res]].forEach(([label, text]) => {
+          if (!text) return;
+          const g = resolved[text];
+          const row = document.createElement("div");
+          row.className = "edit-relation-row";
+          const left = document.createElement("span");
+          left.textContent = `${fullName(c.person)} — ${label}: ${text}`;
+          const right = document.createElement("span");
+          right.style.fontSize = "11px";
+          right.style.color = g ? "var(--text-dim)" : "var(--female)";
+          right.textContent = g ? "✓ " + g.label.split(",").slice(0, 3).join(",") : "✗ not found";
+          row.appendChild(left);
+          row.appendChild(right);
+          list.appendChild(row);
+        });
+      });
+      body.appendChild(list);
+
+      const actions = document.createElement("div");
+      actions.className = "edit-actions";
+      const applyBtn = document.createElement("button");
+      applyBtn.className = "edit-btn-primary";
+      applyBtn.type = "button";
+      applyBtn.textContent = `Save ${changes.length} updates`;
+      applyBtn.addEventListener("click", async () => {
+        applyBtn.disabled = true;
+        applyBtn.textContent = "Saving…";
+        changes.forEach((c) => {
+          if (c.birth) {
+            const g = resolved[c.birth];
+            c.person.birthPlace = c.birth;
+            c.person.birthCoords = g ? { lat: g.lat, lon: g.lon } : null;
+          }
+          if (c.res) {
+            const g = resolved[c.res];
+            c.person.residence = c.res;
+            c.person.residenceCoords = g ? { lat: g.lat, lon: g.lon } : null;
+          }
+          markDirty(c.id);
+        });
+        closeModal();
+        await refreshAfterEdit(`Import places for ${changes.length} people`);
+      });
+      const cancelBtn = document.createElement("button");
+      cancelBtn.className = "edit-btn-secondary";
+      cancelBtn.type = "button";
+      cancelBtn.textContent = "Cancel";
+      cancelBtn.addEventListener("click", closeModal);
+      actions.appendChild(applyBtn);
+      actions.appendChild(cancelBtn);
+      body.appendChild(actions);
+    });
+  }
+
+  document.getElementById("btn-import-places").addEventListener("click", () => {
+    document.getElementById("tools-menu").classList.add("hidden");
+    document.getElementById("places-file").click();
+  });
+  document.getElementById("places-file").addEventListener("change", (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (file) importPlacesFromFile(file);
   });
 
   // ---------------- Pending changes (approvers) ----------------
