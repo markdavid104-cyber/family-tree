@@ -833,7 +833,6 @@ button { font-family: inherit; cursor: pointer; }
 .todo-claim-note { font-size: 13px; color: var(--text-dim); margin-bottom: 12px; }
 .todo-section { margin-bottom: 20px; }
 .todo-section h3 { font-family: var(--font-display); font-size: 17px; margin: 0 0 8px; }
-.todo-hint { font-size: 12px; color: var(--text-dim); margin: -4px 0 8px; }
 .todo-mine { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
 .todo-mine .profile-check { margin-top: 0; }
 .todo-section .upcoming-row { margin-bottom: 6px; }

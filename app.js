@@ -2667,11 +2667,6 @@ const db = getFirestore(fbApp);
     try { localStorage.setItem(TODO_HIDDEN_KEY, JSON.stringify([...s])); } catch (e) {}
   }
 
-  function ageOf(p) {
-    const y = parseInt(yearOf(p.birthDate), 10);
-    return y ? new Date().getFullYear() - y : null;
-  }
-
   // Each gap: { cat, key, todo, partial, ... }. withBio adds the "About" line (own profile only).
   function gapsFor(p, withBio, self) {
     if (!p) return [];
@@ -2927,29 +2922,6 @@ const db = getFirestore(fbApp);
     }
 
     const ids = todoScopeIds();
-    const elders = [...ids].map((id) => PEOPLE[id])
-      .filter((p) => p && !p.deceased && (ageOf(p) || 0) >= 70 && (!(p.bio && p.bio.trim()) || !THUMBS[p.id]))
-      .sort((x, y) => (ageOf(y) || 0) - (ageOf(x) || 0)).slice(0, 5);
-    if (elders.length) {
-      const sec = document.createElement("div");
-      sec.className = "todo-section";
-      sec.innerHTML = "<h3>Ask while you can</h3><p class=\"todo-hint\">The eldest in your family whose story or photo isn't saved yet.</p>";
-      elders.forEach((p) => {
-        const r = document.createElement("div");
-        r.className = "upcoming-row";
-        const l = document.createElement("span");
-        l.className = "upcoming-label";
-        l.textContent = `${fullName(p)}, ${ageOf(p)}`;
-        const miss = document.createElement("span");
-        miss.className = "upcoming-days";
-        miss.textContent = [!(p.bio && p.bio.trim()) ? "no story yet" : "", !THUMBS[p.id] ? "no photo" : ""].filter(Boolean).join(" · ");
-        r.appendChild(l); r.appendChild(miss);
-        r.addEventListener("click", () => openEditForm(p.id));
-        sec.appendChild(r);
-      });
-      root.appendChild(sec);
-    }
-
     const byCat = collectGaps(ids);
     const sec = document.createElement("div");
     sec.className = "todo-section";
