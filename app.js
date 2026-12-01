@@ -337,7 +337,7 @@ const db = getFirestore(fbApp);
       div.textContent = "Unknown";
       return div;
     }
-    div.className = `person-card gender-${genderClass(p)}${opts.focused ? " focused" : ""}${p.deceased ? " deceased" : ""}`;
+    div.className = `person-card gender-${genderClass(p)}${opts.focused ? " focused" : ""}${opts.sibling ? " sibling" : ""}${p.deceased ? " deceased" : ""}`;
     if (THUMBS[id]) {
       const im = document.createElement("img");
       im.className = "pc-photo";
@@ -360,7 +360,7 @@ const db = getFirestore(fbApp);
       if (me === id) relEl.textContent = "You";
       else {
         const w = relationWays(me, id)[0];
-        if (w) { relEl.textContent = "Your " + relCompact(w); relEl.title = relShort(w); }
+        if (w) { relEl.textContent = relCompact(w); relEl.title = "Your " + relShort(w); }
       }
       if (relEl.textContent) div.appendChild(relEl);
     }
@@ -414,15 +414,47 @@ const db = getFirestore(fbApp);
       });
     }
 
-    // Focus row: siblings - focus - spouses
+    // Focus row: the viewed person sits exactly in the middle (so the lines
+    // from parents and to children run through them), spouses to their right,
+    // and siblings split left and right - elder on the left, younger on the
+    // right, with unknown birth order used to balance the two sides.
     const focusRow = document.createElement("div");
-    focusRow.className = "rel-row focus-row";
+    focusRow.className = "focus-grid";
+    const leftCol = document.createElement("div");
+    leftCol.className = "fg-left";
+    const centerCol = document.createElement("div");
+    centerCol.className = "fg-center";
+    const rightCol = document.createElement("div");
+    rightCol.className = "fg-right";
+    const spouseBox = document.createElement("div");
+    spouseBox.className = "fg-spouses";
 
-    getSiblings(state.focusId).forEach((sid) => {
-      focusRow.appendChild(personCard(sid));
+    const sibs = getSiblings(state.focusId);
+    const elder = [], younger = [], unknown = [];
+    sibs.forEach((sid) => {
+      const o = birthOrder(sid, state.focusId);
+      (o < 0 ? elder : o > 0 ? younger : unknown).push(sid);
     });
-
-    focusRow.appendChild(personCard(state.focusId, { focused: true }));
+    unknown.forEach((sid) => {
+      // Spouses already take room on the right, so count them as one slot.
+      const rightLoad = younger.length + ((p.partners || []).length ? 1 : 0);
+      if (elder.length <= rightLoad) elder.push(sid); else younger.unshift(sid);
+    });
+    function sibGroup(ids, side) {
+      const g = document.createElement("div");
+      g.className = "sib-group " + side;
+      const lab = document.createElement("div");
+      lab.className = "sib-label";
+      lab.textContent = "Siblings";
+      g.appendChild(lab);
+      const cards = document.createElement("div");
+      cards.className = "sib-cards";
+      ids.forEach((sid) => cards.appendChild(personCard(sid, { sibling: true })));
+      g.appendChild(cards);
+      return g;
+    }
+    if (elder.length) leftCol.appendChild(sibGroup(elder, "left"));
+    centerCol.appendChild(personCard(state.focusId, { focused: true }));
 
     (p.partners || []).forEach((sp) => {
       const wrap = document.createElement("div");
@@ -441,9 +473,14 @@ const db = getFirestore(fbApp);
       info.textContent = bits.join(" · ");
       spouseWrap.appendChild(info);
       wrap.appendChild(spouseWrap);
-      focusRow.appendChild(wrap);
+      spouseBox.appendChild(wrap);
     });
 
+    if (spouseBox.childNodes.length) rightCol.appendChild(spouseBox);
+    if (younger.length) rightCol.appendChild(sibGroup(younger, "right"));
+    focusRow.appendChild(leftCol);
+    focusRow.appendChild(centerCol);
+    focusRow.appendChild(rightCol);
     canvas.appendChild(focusRow);
 
     // Children row

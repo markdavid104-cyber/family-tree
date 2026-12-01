@@ -241,7 +241,9 @@ button { font-family: inherit; cursor: pointer; }
 .person-card.gender-m { border-top: 3px solid var(--male); }
 .person-card.gender-f { border-top: 3px solid var(--female); }
 .person-card.gender-u { border-top: 3px solid var(--unknown); }
-.person-card.deceased { opacity: 0.72; filter: grayscale(35%); }
+.person-card.deceased { opacity: 0.86; filter: grayscale(20%); }
+/* The person being viewed is never faded. */
+.person-card.focused.deceased { opacity: 1; filter: none; }
 .person-card.deceased .pc-name::after { content: " ✦"; font-size: 10px; color: var(--text-dim); }
 
 .person-card.focused {
@@ -254,6 +256,47 @@ button { font-family: inherit; cursor: pointer; }
 .person-card.ghost { opacity: 0.5; border-style: dashed; }
 
 .couple-wrap { display: flex; align-items: center; gap: 6px; }
+
+/* Focus row: the viewed person in the exact middle column, so the parent and
+   children lines run through them; spouses then younger siblings on the right,
+   elder siblings on the left. */
+.focus-grid {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center; gap: 14px; width: 100%; margin: 6px 0;
+}
+.fg-left { display: flex; justify-content: flex-end; min-width: 0; }
+.fg-center { display: flex; justify-content: center; }
+.fg-right { display: flex; align-items: center; gap: 18px; min-width: 0; }
+.fg-spouses { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; flex: none; }
+.fg-right > .sib-group { flex: 1 1 auto; }
+.sib-group { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.sib-group.left { align-items: flex-end; }
+.sib-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-dim); }
+.sib-cards { display: flex; gap: 8px; flex-wrap: wrap; }
+.sib-group.left .sib-cards { justify-content: flex-end; }
+.person-card.sibling { min-width: 112px; max-width: 160px; padding: 6px 10px; }
+.person-card.sibling .pc-name { font-size: 14px; }
+
+@media (max-width: 760px) {
+  /* Phones: viewed person and spouse on top, all siblings in one row below. */
+  .focus-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+  .fg-right { display: contents; }
+  .fg-center { order: 1; }
+  .fg-spouses { order: 2; justify-content: center; }
+  .fg-left { order: 3; width: 100%; justify-content: center; }
+  .fg-right > .sib-group { order: 4; width: 100%; }
+  .sib-group, .sib-group.left { align-items: center; }
+  .sib-cards, .sib-group.left .sib-cards { justify-content: center; }
+  .fg-left:not(:empty) + .fg-center + .fg-right > .sib-group .sib-label { display: none; }
+  .fg-spouses .connector-h { display: none; }
+  /* Two cards per row instead of one. */
+  .rel-row .person-card, .sib-cards .person-card { flex: 0 1 calc(50% - 8px); min-width: 0; max-width: none; padding: 6px 8px; }
+  .rel-row, .sib-cards { gap: 8px; }
+  .sib-cards { width: 100%; }
+  .person-card .pc-name { font-size: 14px; }
+  .person-card.focused { min-width: 200px; max-width: 86vw; }
+  .person-card.focused .pc-name { font-size: 18px; }
+}
 .marriage-info { font-size: 10px; color: var(--text-dim); text-align: center; white-space: nowrap; }
 
 .empty-note { color: var(--text-dim); font-size: 13px; font-style: italic; text-align: center; padding: 6px; }
@@ -312,7 +355,7 @@ button { font-family: inherit; cursor: pointer; }
 .tree-card.gender-m { border-top: 3px solid var(--male); }
 .tree-card.gender-f { border-top: 3px solid var(--female); }
 .tree-card.gender-u { border-top: 3px solid var(--unknown); }
-.tree-card.deceased { opacity: 0.72; filter: grayscale(35%); }
+.tree-card.deceased { opacity: 0.86; filter: grayscale(20%); }
 .tree-card.deceased .tc-name::after { content: " \2726"; font-size: 9px; color: var(--text-dim); }
 .tc-name { font-family: var(--font-display); font-weight: 600; font-size: 13.5px; line-height: 1.2; }
 .tc-sub { font-size: 11px; color: var(--text-dim); margin-top: 1px; }
@@ -350,7 +393,7 @@ button { font-family: inherit; cursor: pointer; }
 .tree-spouse-chip:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
 .tree-spouse-chip.gender-m { border-left: 3px solid var(--male); }
 .tree-spouse-chip.gender-f { border-left: 3px solid var(--female); }
-.tree-spouse-chip.deceased { opacity: 0.72; filter: grayscale(35%); }
+.tree-spouse-chip.deceased { opacity: 0.86; filter: grayscale(20%); }
 .tree-spouse-chip.deceased::after { content: " \2726"; font-size: 9px; color: var(--text-dim); }
 
 /* ---------- Browse all ---------- */
@@ -759,7 +802,10 @@ button { font-family: inherit; cursor: pointer; }
 .leaflet-marker-icon:focus-visible .map-pin-marker { box-shadow: 0 0 0 3px var(--focus-ring), 0 2px 6px rgba(0,0,0,0.5); }
 
 /* ---------- Relationships ---------- */
-.person-card .pc-rel { font-size: 11px; color: var(--accent-strong); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.person-card .pc-rel {
+  font-size: 11px; color: var(--accent-strong); margin-top: 3px; line-height: 1.35;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
 .modal-identity { margin: 8px 0 4px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .rel-chip { background: var(--accent); color: #fff; border-radius: 12px; padding: 3px 10px; font-size: 13px; font-weight: 600; max-width: 100%; line-height: 1.5; }
 .rel-phrase { font-size: 12px; color: var(--text-dim); }
