@@ -50,6 +50,7 @@
         <button class="tab-btn" data-view="timeline">Timeline</button>
         <button class="tab-btn" data-view="dashboard">Dashboard</button>
         <button class="tab-btn" data-view="activity">Activity</button>
+        <button class="tab-btn" data-view="todo">Help fill</button>
         <button class="tab-btn hidden" id="tab-pending" data-view="pending">Pending <span id="pending-count-badge" class="pending-count-badge hidden"></span></button>
       </nav>
 
@@ -63,6 +64,7 @@
           <button class="tab-btn mobile-menu-item" data-view="timeline">Timeline</button>
           <button class="tab-btn mobile-menu-item" data-view="dashboard">Dashboard</button>
           <button class="tab-btn mobile-menu-item" data-view="activity">Activity</button>
+          <button class="tab-btn mobile-menu-item" data-view="todo">Help fill</button>
           <button class="tab-btn mobile-menu-item hidden" id="tab-pending-mobile" data-view="pending">Pending <span id="pending-count-badge-mobile" class="pending-count-badge hidden"></span></button>
         </div>
       </div>
@@ -73,6 +75,8 @@
         <button id="btn-tools" class="ghost-btn" title="Account &amp; data tools">⚙</button>
         <div id="tools-menu" class="tools-menu hidden">
           <div id="tools-account-info" class="tools-account-info"></div>
+          <button id="btn-my-profile" class="tools-menu-item">🙋 Claim your profile</button>
+          <button id="btn-compare" class="tools-menu-item">🔗 How are two people related?</button>
           <button id="btn-add-person" class="tools-menu-item">+ Add an unlinked person</button>
           <button id="btn-export-data" class="tools-menu-item">⬇ Copy data as text (backup)</button>
           <button id="btn-import-places" class="tools-menu-item hidden">📍 Import places from spreadsheet</button>
@@ -199,6 +203,11 @@
       </div>
       <p class="activity-note">Every change to the tree is recorded here. Entries can't be edited or deleted by anyone using the app.</p>
       <div id="activity-list" class="activity-list"></div>
+    </section>
+
+    <!-- HELP FILL THE TREE VIEW -->
+    <section id="view-todo" class="view hidden">
+      <div id="todo-content" class="todo-content"></div>
     </section>
 
     <!-- PENDING CHANGES VIEW (approvers only) -->

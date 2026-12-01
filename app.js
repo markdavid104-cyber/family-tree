@@ -353,6 +353,17 @@ const db = getFirestore(fbApp);
     sub.textContent = [p.lastName, lifespanText(p)].filter(Boolean).join(" · ");
     div.appendChild(name);
     div.appendChild(sub);
+    const me = knownMeId();
+    if (me) {
+      const relEl = document.createElement("div");
+      relEl.className = "pc-rel";
+      if (me === id) relEl.textContent = "You";
+      else {
+        const w = relationWays(me, id)[0];
+        if (w) relEl.textContent = "Your " + (w.tamil && w.tamil.en ? w.tamil.en : w.english);
+      }
+      if (relEl.textContent) div.appendChild(relEl);
+    }
     div.addEventListener("click", () => {
       if (opts.focused) openModal(id);
       else navigateTo(id);
@@ -493,6 +504,7 @@ const db = getFirestore(fbApp);
     const genderLabel = p.gender === "m" ? "Male" : p.gender === "f" ? "Female" : "Unknown";
     sub.textContent = `${genderLabel}${p.nickname ? " · called “" + p.nickname + "”" : ""}`;
     body.appendChild(sub);
+    body.appendChild(modalIdentityEl(id));
 
     function section(title, contentEl) {
       const s = document.createElement("div");
@@ -877,6 +889,7 @@ const db = getFirestore(fbApp);
   document.getElementById("btn-zoom-reset").addEventListener("click", () => setTreeZoom(1));
 
   function getMeId() {
+    if (MY_CLAIM && PEOPLE[MY_CLAIM]) return MY_CLAIM;
     let stored = null;
     try { stored = localStorage.getItem("familyTreeMeId"); } catch (e) {}
     return (stored && PEOPLE[stored]) ? stored : ROOT_ID;
@@ -1578,14 +1591,13 @@ const db = getFirestore(fbApp);
         const setMeBtn = document.createElement("button");
         setMeBtn.type = "button";
         setMeBtn.className = "sr-setme" + (getMeId() === p.id ? " active" : "");
-        setMeBtn.textContent = getMeId() === p.id ? "✓ You" : "Set as me";
-        setMeBtn.addEventListener("click", (e) => {
+        setMeBtn.textContent = getMeId() === p.id ? "✓ You" : "This is me";
+        setMeBtn.addEventListener("click", async (e) => {
           e.stopPropagation();
-          setMeId(p.id);
-          updateGoToMeLabel();
-          document.querySelectorAll(".sr-setme").forEach((b) => { b.classList.remove("active"); b.textContent = "Set as me"; });
-          setMeBtn.classList.add("active");
-          setMeBtn.textContent = "✓ You";
+          if (getMeId() === p.id && MY_CLAIM === p.id) return;
+          searchInput.value = "";
+          searchResults.classList.add("hidden");
+          if (await claimProfile(p.id)) openProfileWelcome();
         });
 
         item.appendChild(nameSpan);
@@ -1602,7 +1614,7 @@ const db = getFirestore(fbApp);
 
   // ---------------- Activity view ----------------
 
-  const ACTIVITY_ICONS = { edit: "✏️", suggest: "📝", approve: "✅", reject: "✖️", access: "👥" };
+  const ACTIVITY_ICONS = { edit: "✏️", suggest: "📝", approve: "✅", reject: "✖️", access: "👥", claim: "🙋", unclaim: "↩️", manage: "🤝", unmanage: "🤝" };
   const PAST_TENSE = { Add: "Added", Edit: "Edited", Delete: "Deleted", Change: "Changed", Unlink: "Unlinked", Import: "Imported" };
   let activityEntries = null;
 
@@ -1610,7 +1622,11 @@ const db = getFirestore(fbApp);
     return String(summary || "").replace(/^(\w+)/, (w) => PAST_TENSE[w] || w);
   }
   function lowerFirst(s) { return s ? s.charAt(0).toLowerCase() + s.slice(1) : s; }
-  function activityWho(e) { return e.byName || (e.by || "Someone").split("@")[0]; }
+  function activityWho(e) {
+    const pid = EMAIL_TO_PERSON[e.by];
+    if (pid && PEOPLE[pid]) return fullName(PEOPLE[pid]);
+    return e.byName || (e.by || "Someone").split("@")[0];
+  }
 
   function activityText(e) {
     switch (e.type) {
@@ -1658,7 +1674,7 @@ const db = getFirestore(fbApp);
     const shown = activityEntries.filter((e) => {
       if (type === "changes" && !(e.type === "edit" || e.type === "approve")) return false;
       if (type === "suggestions" && !["suggest", "approve", "reject"].includes(e.type)) return false;
-      if (type === "access" && e.type !== "access") return false;
+      if (type === "access" && !["access", "claim", "unclaim", "manage", "unmanage"].includes(e.type)) return false;
       if (q) {
         const hay = [e.summary, activityWho(e), e.forName, ...(e.personIds || []).map((id) => PEOPLE[id] ? fullName(PEOPLE[id]) : "")].join(" ").toLowerCase();
         if (!hay.includes(q)) return false;
@@ -1761,7 +1777,16 @@ const db = getFirestore(fbApp);
     } catch (e) { /* activity log not switched on yet */ }
 
     const todays = computeUpcoming(0);
-    if (!changeCount && !todays.length) return;
+    const NUDGE_KEY = "familyTreeGapNudge";
+    let gapCount = 0;
+    const me = knownMeId();
+    let lastNudge = 0;
+    try { lastNudge = parseInt(localStorage.getItem(NUDGE_KEY), 10) || 0; } catch (e) {}
+    if (me && Date.now() - lastNudge > 3 * 86400000) {
+      const byCat = collectGaps(relativesWithin(me, 2));
+      gapCount = Object.values(byCat).reduce((n, l) => n + l.length, 0);
+    }
+    if (!changeCount && !todays.length && !gapCount) return;
 
     banner.innerHTML = "";
     const close = document.createElement("button");
@@ -1811,8 +1836,1168 @@ const db = getFirestore(fbApp);
       banner.appendChild(line);
     });
 
+    if (gapCount) {
+      const line = document.createElement("div");
+      line.className = "whats-new-line";
+      line.appendChild(document.createTextNode(`💡 ${gapCount} gap${gapCount === 1 ? "" : "s"} in your close family. Fill one in 30 seconds `));
+      const go = document.createElement("button");
+      go.type = "button";
+      go.className = "whats-new-link";
+      go.textContent = "Help fill →";
+      go.addEventListener("click", () => { todoScope = "family"; setView("todo"); });
+      line.appendChild(go);
+      banner.appendChild(line);
+      try { localStorage.setItem(NUDGE_KEY, String(Date.now())); } catch (e) {}
+    }
+
     banner.classList.remove("hidden");
     if (state.view === "tree") fitTreeHeight();
+  }
+
+  // ---------------- Relationships ("How are we related?") ----------------
+  // Finds the closest shared ancestors of two people, then names the link in
+  // English and (where Tamil has a standard word) in Tamil. Elder/younger
+  // words come from birth dates; when those are missing both options show.
+
+  let relCacheFor = null;
+  let ancCache = new Map();
+  let relCache = new Map();
+  let KINSHIP_OVERRIDES = {};
+
+  function relCaches() {
+    if (relCacheFor !== PEOPLE) { relCacheFor = PEOPLE; ancCache = new Map(); relCache = new Map(); }
+  }
+  function clearRelCaches() { relCacheFor = null; }
+
+  function ancestorsOf(id) {
+    relCaches();
+    if (ancCache.has(id)) return ancCache.get(id);
+    const m = new Map([[id, { dist: 0, below: null }]]);
+    const q = [id];
+    while (q.length) {
+      const cur = q.shift();
+      const p = PEOPLE[cur];
+      if (!p) continue;
+      [p.fatherId, p.motherId].forEach((par) => {
+        if (par && PEOPLE[par] && !m.has(par)) { m.set(par, { dist: m.get(cur).dist + 1, below: cur }); q.push(par); }
+      });
+    }
+    ancCache.set(id, m);
+    return m;
+  }
+
+  function spousesOf(id) {
+    const p = PEOPLE[id];
+    return p ? (p.partners || []).map((sp) => sp.id).filter((sid) => PEOPLE[sid]) : [];
+  }
+
+  function gOf(id) { return PEOPLE[id] ? PEOPLE[id].gender : null; }
+  function gw(id, m, f, n) { const g = gOf(id); return g === "m" ? m : g === "f" ? f : n; }
+
+  // -1 if x was born before y (x is elder), 1 if after, 0 if unknown.
+  function birthOrder(x, y) {
+    const a = parseDateParts(PEOPLE[x] && PEOPLE[x].birthDate), b = parseDateParts(PEOPLE[y] && PEOPLE[y].birthDate);
+    if (!a.y || !b.y) return 0;
+    if (a.y !== b.y) return +a.y < +b.y ? -1 : 1;
+    if (!a.m || !b.m) return 0;
+    const ka = a.m + (a.day || "00"), kb = b.m + (b.day || "00");
+    if (ka === kb || !a.day || !b.day) return a.m === b.m ? 0 : (a.m < b.m ? -1 : 1);
+    return ka < kb ? -1 : 1;
+  }
+
+  function parentWord(id) { return gw(id, "father", "mother", "parent"); }
+  function childWord(id) { return gw(id, "son", "daughter", "child"); }
+  function spouseWord(id) { return gw(id, "husband", "wife", "spouse"); }
+  function siblingWord(y, x, half) {
+    const o = birthOrder(y, x);
+    return (half ? "half-" : "") + (o < 0 ? "elder " : o > 0 ? "younger " : "") + gw(y, "brother", "sister", "sibling");
+  }
+
+  function greats(n) { return n > 0 ? "great-".repeat(n) : ""; }
+  function removedText(n) { return n === 1 ? "once removed" : n === 2 ? "twice removed" : `${n} times removed`; }
+
+  function englishBlood(up, down, b, half) {
+    if (up === 0) return down === 1 ? childWord(b) : greats(down - 2) + gw(b, "grandson", "granddaughter", "grandchild");
+    if (down === 0) return up === 1 ? parentWord(b) : greats(up - 2) + gw(b, "grandfather", "grandmother", "grandparent");
+    if (up === 1 && down === 1) return (half ? "half-" : "") + gw(b, "brother", "sister", "sibling");
+    if (up === 1) return greats(down - 3) + (down >= 3 ? "grand-" : "") + gw(b, "nephew", "niece", "nephew/niece");
+    if (down === 1) return greats(up - 2) + gw(b, "uncle", "aunt", "aunt/uncle");
+    const n = Math.min(up, down) - 1, r = Math.abs(up - down);
+    return `${half ? "half-" : ""}${ordinal(n)} cousin${r ? " " + removedText(r) : ""}`;
+  }
+
+  const T = (en, ta) => ({ en, ta });
+  function either(o, elder, younger) {
+    return o < 0 ? elder : o > 0 ? younger : T(`${elder.en} or ${younger.en}`, `${elder.ta} / ${younger.ta}`);
+  }
+  // Word for y, who is a sibling of a's parent x.
+  function parentsSiblingTerm(x, y) {
+    const o = birthOrder(y, x), gx = gOf(x), gy = gOf(y);
+    if (gx === "m" && gy === "m") return either(o, T("Periyappa", "பெரியப்பா"), T("Chithappa", "சித்தப்பா"));
+    if (gx === "m" && gy === "f") return T("Athai", "அத்தை");
+    if (gx === "f" && gy === "f") return either(o, T("Periyamma", "பெரியம்மா"), T("Chithi", "சித்தி"));
+    if (gx === "f" && gy === "m") return T("Mama", "மாமா");
+    return null;
+  }
+  function siblingTerm(b, a) {
+    const o = birthOrder(b, a), g = gOf(b);
+    if (g === "m") return either(o, T("Annan", "அண்ணன்"), T("Thambi", "தம்பி"));
+    if (g === "f") return either(o, T("Akka", "அக்கா"), T("Thangai", "தங்கை"));
+    return null;
+  }
+
+  function tamilBlood(up, down, a, b, x, y) {
+    const g = gOf(b);
+    const by = (m, f) => (g === "m" ? m : g === "f" ? f : null);
+    if (up === 0 && down === 1) return by(T("Magan", "மகன்"), T("Magal", "மகள்"));
+    if (up === 0 && down === 2) return by(T("Peran", "பேரன்"), T("Pethi", "பேத்தி"));
+    if (up === 0 && down === 3) return by(T("Kollu peran", "கொள்ளுப் பேரன்"), T("Kollu pethi", "கொள்ளுப் பேத்தி"));
+    if (down === 0 && up === 1) return by(T("Appa", "அப்பா"), T("Amma", "அம்மா"));
+    if (down === 0 && up === 2) return by(T("Thatha", "தாத்தா"), T("Paati", "பாட்டி"));
+    if (down === 0 && up === 3) return by(T("Kollu thatha", "கொள்ளுத் தாத்தா"), T("Kollu paati", "கொள்ளுப் பாட்டி"));
+    if (up === 1 && down === 1) return siblingTerm(b, a);
+    if (up === 2 && down === 1) return parentsSiblingTerm(x, b);
+    if (up === 1 && down === 2) {
+      // Your same-gender sibling's children count as your own; the other kind are marumagan/marumagal.
+      if (!gOf(a) || !gOf(y)) return null;
+      return gOf(a) === gOf(y) ? by(T("Magan", "மகன்"), T("Magal", "மகள்")) : by(T("Marumagan", "மருமகன்"), T("Marumagal", "மருமகள்"));
+    }
+    if (up === 1 && down === 3) return by(T("Peran", "பேரன்"), T("Pethi", "பேத்தி"));
+    if (up === 3 && down === 1) {
+      const o = birthOrder(b, x);
+      return by(either(o, T("Periya thatha", "பெரிய தாத்தா"), T("Chinna thatha", "சின்ன தாத்தா")),
+        either(o, T("Periya paati", "பெரிய பாட்டி"), T("Chinna paati", "சின்ன பாட்டி")));
+    }
+    if (up === 2 && down === 2) {
+      const uncle = parentsSiblingTerm(x, y);
+      if (!uncle || !g) return null;
+      const desc = T(`${uncle.en} ${g === "m" ? "magan" : "magal"}`, `${uncle.ta} ${g === "m" ? "மகன்" : "மகள்"}`);
+      if (gOf(x) === gOf(y)) {
+        // Parallel cousins are called brother/sister.
+        const called = siblingTerm(b, a);
+        return called ? Object.assign({}, called, { desc }) : desc;
+      }
+      if (g === "m" && gOf(a) === "m") return Object.assign(T("Machan", "மச்சான்"), { desc });
+      if (g === "m" && gOf(a) === "f") return Object.assign(T("Athan", "அத்தான்"), { desc });
+      return desc;
+    }
+    return null;
+  }
+
+  function bloodWays(a, b) {
+    const A = ancestorsOf(a), B = ancestorsOf(b);
+    const common = [...A.keys()].filter((k) => B.has(k));
+    const lowest = common.filter((c) => !common.some((d) => d !== c && ancestorsOf(d).has(c)));
+    const groups = new Map();
+    lowest.forEach((c) => {
+      const up = A.get(c).dist, down = B.get(c).dist;
+      const key = `${up}|${down}|${A.get(c).below}|${B.get(c).below}`;
+      if (!groups.has(key)) groups.set(key, { up, down, ancestors: [] });
+      groups.get(key).ancestors.push(c);
+    });
+    const ways = [];
+    groups.forEach((gr) => {
+      const c = gr.ancestors[0];
+      const pathA = []; for (let n = c; n; n = A.get(n).below) pathA.unshift(n);
+      const pathB = []; for (let n = c; n; n = B.get(n).below) pathB.push(n);
+      const { up, down } = gr;
+      const x = up >= 1 ? pathA[up - 1] : null;
+      const y = down >= 1 ? pathB[1] : null;
+      let half = false;
+      if (x && y && gr.ancestors.length === 1) {
+        const px = PEOPLE[x], py = PEOPLE[y];
+        half = !!(px.fatherId && px.motherId && py.fatherId && py.motherId && (px.fatherId !== py.fatherId || px.motherId !== py.motherId));
+      }
+      let phrase;
+      if (down === 0) phrase = pathA.slice(1).map(parentWord).join("'s ");
+      else if (up === 0) phrase = pathB.slice(1).map(childWord).join("'s ");
+      else phrase = [...pathA.slice(1, up).map(parentWord), siblingWord(y, x, half), ...pathB.slice(2).map(childWord)].join("'s ");
+      ways.push({
+        kind: "blood", up, down, steps: up + down, phrase,
+        english: englishBlood(up, down, b, half),
+        tamil: tamilBlood(up, down, a, b, x, y),
+        pathA, pathB, ancestors: gr.ancestors,
+      });
+    });
+    return ways.sort((p, q) => p.steps - q.steps);
+  }
+
+  function capFirst(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
+
+  // All the ways b is related to a (from a's point of view), closest first.
+  function relationWays(a, b) {
+    relCaches();
+    const key = a + ">" + b;
+    if (relCache.has(key)) return relCache.get(key);
+    let ways = [];
+    if (a === b || !PEOPLE[a] || !PEOPLE[b]) { relCache.set(key, ways); return ways; }
+
+    if (spousesOf(a).includes(b)) {
+      ways.push({ kind: "spouse", steps: 0.5, phrase: spouseWord(b), english: spouseWord(b),
+        tamil: gw(b, T("Kanavar", "கணவர்"), T("Manaivi", "மனைவி"), null), via: null });
+    }
+    ways.push(...bloodWays(a, b));
+
+    if (!ways.length) {
+      // Only when there's no blood or marriage link: b is married to one of
+      // a's blood relatives, or is a blood relative of a's spouse.
+      spousesOf(b).forEach((s) => {
+        if (s === a) return;
+        bloodWays(a, s).slice(0, 1).forEach((w) => {
+          const sw = spouseWord(b);
+          let english = `${w.english}'s ${sw}`, tamil = null;
+          if (w.up === 0 && w.down === 1) { english = gw(b, "son-in-law", "daughter-in-law", "child-in-law"); tamil = gw(b, T("Marumagan", "மருமகன்"), T("Marumagal", "மருமகள்"), null); }
+          else if (w.up === 1 && w.down === 1) {
+            english = gw(b, "brother-in-law", "sister-in-law", "sibling-in-law");
+            const o = birthOrder(s, a);
+            if (o < 0 && gOf(s) === "m" && gOf(b) === "f") tamil = T("Anni", "அண்ணி");
+            if (o < 0 && gOf(s) === "f" && gOf(b) === "m") tamil = T("Athan", "அத்தான்");
+          } else if (w.up === 1 && w.down === 0) { english = gw(b, "stepfather", "stepmother", "step-parent"); }
+          else if (w.up === 2 && w.down === 1) {
+            english = gw(b, "uncle", "aunt", "aunt/uncle") + " (by marriage)";
+            const t = w.tamil;
+            if (t && t.en === "Periyappa") tamil = T("Periyamma", "பெரியம்மா");
+            else if (t && t.en === "Chithappa") tamil = T("Chithi", "சித்தி");
+            else if (t && t.en === "Periyamma") tamil = T("Periyappa", "பெரியப்பா");
+            else if (t && t.en === "Chithi") tamil = T("Chithappa", "சித்தப்பா");
+            else if (t && t.en === "Athai") tamil = T("Mama", "மாமா");
+            else if (t && t.en === "Mama") tamil = T("Athai", "அத்தை");
+          }
+          ways.push(Object.assign({}, w, { kind: "inlaw", via: s, viaSide: "theirs", steps: w.steps + 1,
+            phrase: `${w.phrase}'s ${sw}`, english, tamil }));
+        });
+      });
+      spousesOf(a).forEach((s) => {
+        if (s === b) return;
+        bloodWays(s, b).slice(0, 1).forEach((w) => {
+          const sw = spouseWord(s);
+          let english = `${sw}'s ${w.english}`, tamil = null;
+          if (w.up === 1 && w.down === 0) { english = gw(b, "father-in-law", "mother-in-law", "parent-in-law"); tamil = gw(b, T("Mamanar", "மாமனார்"), T("Mamiyar", "மாமியார்"), null); }
+          else if (w.up === 0 && w.down === 1) { english = gw(b, "stepson", "stepdaughter", "stepchild"); }
+          else if (w.up === 1 && w.down === 1) {
+            english = gw(b, "brother-in-law", "sister-in-law", "sibling-in-law");
+            const o = birthOrder(b, s);
+            if (gOf(a) === "m" && gOf(b) === "m") tamil = T("Machan", "மச்சான்");
+            else if (gOf(a) === "m" && gOf(b) === "f" && o > 0) tamil = T("Machini", "மச்சினி");
+            else if (gOf(a) === "f" && gOf(b) === "f") tamil = T("Nathanar", "நாத்தனார்");
+            else if (gOf(a) === "f" && gOf(b) === "m" && o > 0) tamil = T("Kozhundhan", "கொழுந்தன்");
+          }
+          ways.push(Object.assign({}, w, { kind: "inlaw", via: s, viaSide: "mine", steps: w.steps + 1,
+            phrase: `${sw}'s ${w.phrase}`, english, tamil }));
+        });
+      });
+    }
+    if (!ways.length) {
+      // Married into the family on both sides, e.g. husband's brother's wife.
+      spousesOf(a).forEach((s) => spousesOf(b).forEach((t) => {
+        if (s === t || t === a) return;
+        bloodWays(s, t).slice(0, 1).forEach((w) => {
+          ways.push(Object.assign({}, w, { kind: "inlaw2", via: s, via2: t, steps: w.steps + 2,
+            phrase: `${spouseWord(s)}'s ${w.phrase}'s ${spouseWord(b)}`,
+            english: `${spouseWord(s)}'s ${w.english}'s ${spouseWord(b)}`, tamil: null }));
+        });
+      }));
+    }
+    ways.sort((p, q) => p.steps - q.steps);
+    ways = ways.slice(0, 3);
+    ways.forEach((w) => {
+      const o = KINSHIP_OVERRIDES[w.phrase];
+      if (o) w.tamil = Object.assign({}, w.tamil || {}, { en: o.en || (w.tamil && w.tamil.en) || "", ta: o.ta || "", custom: true });
+    });
+    relCache.set(key, ways);
+    return ways;
+  }
+
+  // Short label like "Periyappa · பெரியப்பா" or "1st cousin".
+  function relShort(w) {
+    if (!w) return "";
+    if (w.tamil && w.tamil.en) return w.tamil.ta ? `${w.tamil.en} · ${w.tamil.ta}` : w.tamil.en;
+    return w.english;
+  }
+
+  function knownMeId() {
+    if (MY_CLAIM && PEOPLE[MY_CLAIM]) return MY_CLAIM;
+    let stored = null;
+    try { stored = localStorage.getItem("familyTreeMeId"); } catch (e) {}
+    return stored && PEOPLE[stored] ? stored : null;
+  }
+
+  function pathNode(id, note) {
+    const n = document.createElement("div");
+    n.className = "rel-node" + (note === "shared" ? " shared" : "");
+    const name = document.createElement("span");
+    name.className = "rel-node-name";
+    name.textContent = PEOPLE[id] ? fullName(PEOPLE[id]) : "Unknown";
+    name.addEventListener("click", () => openModal(id));
+    n.appendChild(name);
+    if (note && note !== "shared") {
+      const s = document.createElement("span");
+      s.className = "rel-node-note";
+      s.textContent = note;
+      n.appendChild(s);
+    }
+    return n;
+  }
+  function pathArrow(text) {
+    const d = document.createElement("div");
+    d.className = "rel-arrow";
+    d.textContent = text;
+    return d;
+  }
+
+  function renderWay(w, a, b, container) {
+    const youTag = a === knownMeId() ? "you" : null;
+    const card = document.createElement("div");
+    card.className = "rel-way";
+    const head = document.createElement("div");
+    head.className = "rel-way-head";
+    head.textContent = w.tamil && w.tamil.en ? relShort(w) : capFirst(w.english);
+    card.appendChild(head);
+    if (w.tamil && w.tamil.desc) {
+      const d = document.createElement("div");
+      d.className = "rel-way-sub";
+      d.textContent = `${w.tamil.desc.en} · ${w.tamil.desc.ta}`;
+      card.appendChild(d);
+    }
+    const en = document.createElement("div");
+    en.className = "rel-way-sub";
+    en.textContent = `${capFirst(w.phrase)}${w.tamil && w.tamil.en ? " · English: " + w.english : ""}`;
+    card.appendChild(en);
+
+    const path = document.createElement("div");
+    path.className = "rel-path";
+    if (w.kind === "spouse") {
+      path.appendChild(pathNode(a, youTag));
+      path.appendChild(pathArrow("⇄ " + spouseWord(b)));
+      path.appendChild(pathNode(b));
+    } else {
+      if (w.kind === "inlaw2") w = Object.assign({}, w, { viaSide: "both" });
+      const start = w.viaSide === "mine" || w.viaSide === "both" ? w.via : a;
+      if (w.viaSide === "mine" || w.viaSide === "both") { path.appendChild(pathNode(a, youTag)); path.appendChild(pathArrow("⇄ " + spouseWord(w.via))); }
+      w.pathA.forEach((id, i) => {
+        if (i === 0) { if (w.viaSide !== "mine" && w.viaSide !== "both") path.appendChild(pathNode(id, youTag)); else path.appendChild(pathNode(id)); return; }
+        path.appendChild(pathArrow("↑ " + parentWord(id)));
+        if (i === w.pathA.length - 1) {
+          const names = w.ancestors.map((c) => PEOPLE[c] ? shortName(PEOPLE[c]) : "").join(" & ");
+          const n = pathNode(id, "shared");
+          const tag = document.createElement("span");
+          tag.className = "rel-node-note";
+          tag.textContent = w.ancestors.length > 1 ? `shared ancestors: ${names}` : "shared ancestor";
+          n.appendChild(tag);
+          path.appendChild(n);
+        } else path.appendChild(pathNode(id));
+      });
+      if (!w.pathA.length) path.appendChild(pathNode(start));
+      w.pathB.slice(1).forEach((id) => {
+        path.appendChild(pathArrow("↓ " + childWord(id)));
+        path.appendChild(pathNode(id));
+      });
+      if (w.viaSide === "theirs" || w.viaSide === "both") { path.appendChild(pathArrow("⇄ " + spouseWord(b))); path.appendChild(pathNode(b)); }
+    }
+    card.appendChild(path);
+
+    const fix = document.createElement("button");
+    fix.type = "button";
+    fix.className = "rel-fix";
+    fix.textContent = w.tamil && w.tamil.custom ? "Change the family's word for this" : "Your family uses a different word?";
+    fix.addEventListener("click", async () => {
+      if (!isApprover) { alert(`Ask an approver to set the word your family uses for "${w.phrase}". It then shows for everyone.`); return; }
+      const enWord = prompt(`What does your family call someone's "${w.phrase}"? (English spelling, e.g. Periyappa)`, (w.tamil && w.tamil.en) || "");
+      if (enWord === null) return;
+      const taWord = prompt("And in Tamil script? (optional, e.g. பெரியப்பா)", (w.tamil && w.tamil.ta) || "");
+      if (taWord === null) return;
+      const next = Object.assign({}, KINSHIP_OVERRIDES);
+      if (enWord.trim()) next[w.phrase] = { en: enWord.trim(), ta: taWord.trim() };
+      else delete next[w.phrase];
+      try {
+        await commitWithLog([{ ref: doc(db, "meta", "kinship"), data: { terms: next } }],
+          activityEntry("edit", `Set the family word for "${w.phrase}" to ${enWord.trim() || "(default)"}`, [], {}));
+        KINSHIP_OVERRIDES = next;
+        clearRelCaches();
+        openRelationPanel(a, b);
+      } catch (e) { alert("Could not save: " + e.message); }
+    });
+    card.appendChild(fix);
+    container.appendChild(card);
+  }
+
+  function relationResult(a, b, container) {
+    container.innerHTML = "";
+    const pa = PEOPLE[a], pb = PEOPLE[b];
+    if (!pa || !pb) return;
+    const me = knownMeId();
+    const h = document.createElement("div");
+    h.className = "modal-title";
+    if (a === b) { h.textContent = "That's the same person"; container.appendChild(h); return; }
+    const ways = relationWays(a, b);
+    if (!ways.length) {
+      h.textContent = "No connection found";
+      container.appendChild(h);
+      const n = document.createElement("div");
+      n.className = "edit-note";
+      n.textContent = `The tree doesn't link ${shortName(pa)} and ${shortName(pb)} through parents or marriages yet. A missing parent is the usual reason.`;
+      container.appendChild(n);
+      return;
+    }
+    const first = ways[0];
+    const term = first.tamil && first.tamil.en ? first.tamil.en : first.english;
+    h.textContent = a === me ? `${shortName(pb)} is your ${term}` : `${shortName(pb)} is ${shortName(pa)}'s ${term}`;
+    container.appendChild(h);
+    if (ways.length > 1) {
+      const n = document.createElement("div");
+      n.className = "rel-multi";
+      n.textContent = `Related in ${ways.length} ways`;
+      container.appendChild(n);
+    }
+    ways.forEach((w) => renderWay(w, a, b, container));
+  }
+
+  function openRelationPanel(a, b) {
+    showImportPanel((body) => {
+      const result = document.createElement("div");
+      body.appendChild(result);
+      relationResult(a, b, result);
+      const more = document.createElement("div");
+      more.className = "edit-actions";
+      const cmp = document.createElement("button");
+      cmp.type = "button";
+      cmp.className = "edit-btn-secondary";
+      cmp.textContent = "Compare two other people";
+      cmp.addEventListener("click", () => openComparePanel(a, b));
+      more.appendChild(cmp);
+      body.appendChild(more);
+    });
+  }
+
+  function openComparePanel(a, b) {
+    showImportPanel((body) => {
+      const h = document.createElement("div");
+      h.className = "modal-title";
+      h.textContent = "How are two people related?";
+      body.appendChild(h);
+      const form = document.createElement("div");
+      form.className = "rel-compare";
+      const la = document.createElement("label"); la.textContent = "Person A";
+      const sa = buildPersonSelect(a || knownMeId() || "");
+      const lb = document.createElement("label"); lb.textContent = "Person B";
+      const sb = buildPersonSelect(b || "");
+      [sa, sb].forEach((s) => { s.firstChild.textContent = "Choose someone…"; });
+      form.appendChild(la); form.appendChild(sa); form.appendChild(lb); form.appendChild(sb);
+      body.appendChild(form);
+      const result = document.createElement("div");
+      result.className = "rel-compare-result";
+      body.appendChild(result);
+      function update() {
+        if (sa.value && sb.value) relationResult(sa.value, sb.value, result);
+        else result.innerHTML = '<div class="empty-note">Pick two people.</div>';
+      }
+      sa.addEventListener("change", update);
+      sb.addEventListener("change", update);
+      update();
+    });
+  }
+
+  // ---------------- Claim your profile ----------------
+  // profileOwners/{personId} = { email, managed, name }: who has claimed or
+  // looks after each profile. claims/{email} = { personId } keeps it to one
+  // claimed profile per Google account. Claims take effect immediately and are
+  // logged; edits to your own profile still go through approval.
+
+  let OWNERS = {};
+  let MY_CLAIM = null;
+  let EMAIL_TO_PERSON = {};
+
+  function applyOwners(map) {
+    OWNERS = map;
+    MY_CLAIM = null;
+    EMAIL_TO_PERSON = {};
+    Object.entries(map).forEach(([pid, o]) => {
+      if (o.managed) return;
+      EMAIL_TO_PERSON[o.email] = pid;
+      if (o.email === currentUserEmail) MY_CLAIM = pid;
+    });
+    updateAccountInfo();
+  }
+
+  document.getElementById("btn-my-profile").addEventListener("click", () => {
+    document.getElementById("tools-menu").classList.add("hidden");
+    if (MY_CLAIM && PEOPLE[MY_CLAIM]) openProfileWelcome(); else openClaimPanel();
+  });
+  document.getElementById("btn-compare").addEventListener("click", () => {
+    document.getElementById("tools-menu").classList.add("hidden");
+    openComparePanel(knownMeId(), "");
+  });
+
+  function myManagedIds() {
+    return Object.keys(OWNERS).filter((pid) => OWNERS[pid].managed && OWNERS[pid].email === currentUserEmail && PEOPLE[pid]);
+  }
+
+  function ownerDisplayName(o) {
+    const pid = o && EMAIL_TO_PERSON[o.email];
+    return pid && PEOPLE[pid] ? fullName(PEOPLE[pid]) : (o && o.name) || "someone";
+  }
+
+  async function claimProfile(pid) {
+    const p = PEOPLE[pid];
+    if (!p) return false;
+    const owner = OWNERS[pid];
+    if (owner && owner.email !== currentUserEmail) {
+      alert(`${fullName(p)} has already been claimed by ${ownerDisplayName(owner)}. If that's wrong, ask an approver to remove the claim.`);
+      return false;
+    }
+    if (owner && !owner.managed) return true;
+    if (MY_CLAIM && MY_CLAIM !== pid && !confirm(`Switch your profile from ${fullName(PEOPLE[MY_CLAIM])} to ${fullName(p)}?`)) return false;
+    const u = auth.currentUser;
+    const ops = [];
+    if (MY_CLAIM && MY_CLAIM !== pid) ops.push({ ref: doc(db, "profileOwners", MY_CLAIM), data: null });
+    ops.push({ ref: doc(db, "profileOwners", pid), data: { email: currentUserEmail, managed: false, name: (u && u.displayName) || "" } });
+    ops.push({ ref: doc(db, "claims", currentUserEmail), data: { personId: pid } });
+    try {
+      await commitWithLog(ops, activityEntry("claim", `Claimed ${fullName(p)} as their own profile`, [pid], {}));
+    } catch (e) {
+      alert("Could not claim this profile: " + e.message);
+      return false;
+    }
+    const map = Object.assign({}, OWNERS);
+    Object.keys(map).forEach((k) => { if (map[k].email === currentUserEmail && !map[k].managed) delete map[k]; });
+    map[pid] = { email: currentUserEmail, managed: false, name: (u && u.displayName) || "" };
+    applyOwners(map);
+    try { localStorage.setItem("familyTreeMeId", pid); } catch (e) {}
+    clearRelCaches();
+    updateGoToMeLabel();
+    render();
+    return true;
+  }
+
+  async function setManaged(pid, on) {
+    const p = PEOPLE[pid];
+    if (!p) return;
+    const u = auth.currentUser;
+    try {
+      await commitWithLog(
+        [{ ref: doc(db, "profileOwners", pid), data: on ? { email: currentUserEmail, managed: true, name: (u && u.displayName) || "" } : null }],
+        activityEntry(on ? "manage" : "unmanage", on ? `Now looks after ${fullName(p)}'s profile` : `Stopped looking after ${fullName(p)}'s profile`, [pid], {}));
+    } catch (e) { alert("Could not save: " + e.message); }
+  }
+
+  async function removeClaim(pid) {
+    const o = OWNERS[pid];
+    const p = PEOPLE[pid];
+    if (!o || !p) return;
+    if (!confirm(`Remove ${ownerDisplayName(o)}'s claim on ${fullName(p)}? They can claim the right profile afterwards.`)) return;
+    const ops = [{ ref: doc(db, "profileOwners", pid), data: null }];
+    if (!o.managed) ops.push({ ref: doc(db, "claims", o.email), data: null });
+    try {
+      await commitWithLog(ops, activityEntry("unclaim", `Removed the claim on ${fullName(p)} (was ${o.email})`, [pid], {}));
+    } catch (e) { alert("Could not remove the claim: " + e.message); }
+  }
+
+  function claimSuggestions() {
+    const u = auth.currentUser;
+    const tokens = ((u && u.displayName) || "").toLowerCase().split(/\s+/).filter((t) => t.length > 1);
+    if (!tokens.length) return [];
+    return Object.values(PEOPLE)
+      .filter((p) => !p.deceased && !(OWNERS[p.id] && !OWNERS[p.id].managed))
+      .map((p) => {
+        let s = 0;
+        if (p.firstName && tokens.includes(p.firstName.toLowerCase().split(/\s+/)[0])) s += 3;
+        if (p.lastName && tokens.includes(p.lastName.toLowerCase())) s += 2;
+        if (p.nickname && tokens.includes(p.nickname.toLowerCase())) s += 2;
+        if (p.maidenName && tokens.includes(p.maidenName.toLowerCase())) s += 1;
+        return { p, s };
+      })
+      .filter((x) => x.s >= 3)
+      .sort((x, y) => y.s - x.s)
+      .slice(0, 5)
+      .map((x) => x.p);
+  }
+
+  function personHint(p) {
+    const bits = [];
+    const y = yearOf(p.birthDate);
+    if (y) bits.push("b. " + y);
+    const parents = [p.fatherId, p.motherId].map((id) => PEOPLE[id] && shortName(PEOPLE[id])).filter(Boolean);
+    if (parents.length) bits.push(`${gw(p.id, "son", "daughter", "child")} of ${parents.join(" and ")}`);
+    else if (p.partners && p.partners[0] && PEOPLE[p.partners[0].id]) bits.push(`married to ${shortName(PEOPLE[p.partners[0].id])}`);
+    return bits.join(" · ");
+  }
+
+  function claimCard(p) {
+    const card = document.createElement("div");
+    card.className = "claim-card";
+    const info = document.createElement("div");
+    const n = document.createElement("div");
+    n.className = "claim-name";
+    n.textContent = fullName(p);
+    const hint = document.createElement("div");
+    hint.className = "claim-hint";
+    hint.textContent = personHint(p);
+    info.appendChild(n); info.appendChild(hint);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "edit-btn-primary";
+    btn.textContent = "This is me";
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      if (await claimProfile(p.id)) openProfileWelcome();
+      else btn.disabled = false;
+    });
+    card.appendChild(info);
+    card.appendChild(btn);
+    return card;
+  }
+
+  function openClaimPanel() {
+    showImportPanel((body) => {
+      const u = auth.currentUser;
+      const first = ((u && u.displayName) || "").split(/\s+/)[0];
+      const h = document.createElement("div");
+      h.className = "modal-title";
+      h.textContent = first ? `Welcome, ${first}` : "Welcome";
+      body.appendChild(h);
+      const note = document.createElement("div");
+      note.className = "edit-note";
+      note.textContent = "Which one is you? Claiming your profile links it to your Google account, so the app knows who you are on every device.";
+      body.appendChild(note);
+
+      const sugg = claimSuggestions();
+      if (sugg.length) sugg.forEach((p) => body.appendChild(claimCard(p)));
+
+      const search = document.createElement("input");
+      search.type = "text";
+      search.className = "claim-search";
+      search.placeholder = sugg.length ? "Not listed? Search your name" : "Search your name";
+      body.appendChild(search);
+      const results = document.createElement("div");
+      body.appendChild(results);
+      search.addEventListener("input", () => {
+        results.innerHTML = "";
+        const q = search.value.trim().toLowerCase();
+        if (q.length < 2) return;
+        Object.values(PEOPLE).filter((p) => !p.deceased && matchesQuery(p, q)).slice(0, 8)
+          .forEach((p) => results.appendChild(claimCard(p)));
+      });
+
+      const notIn = document.createElement("details");
+      notIn.className = "claim-notin";
+      const sum = document.createElement("summary");
+      sum.textContent = "I'm not in the tree yet";
+      notIn.appendChild(sum);
+      const txt = document.createElement("div");
+      txt.className = "edit-note";
+      txt.textContent = "Find your mother or father, open them, and use Edit → Children → Add a new child. Once an approver accepts it, come back here (⚙ menu → Claim your profile) and claim it.";
+      notIn.appendChild(txt);
+      body.appendChild(notIn);
+
+      const actions = document.createElement("div");
+      actions.className = "edit-actions";
+      const skip = document.createElement("button");
+      skip.type = "button";
+      skip.className = "edit-btn-secondary";
+      skip.textContent = "Skip for now";
+      skip.addEventListener("click", () => {
+        try { localStorage.setItem("familyTreeClaimSkipped:" + currentUserEmail, "1"); } catch (e) {}
+        closeModal();
+      });
+      actions.appendChild(skip);
+      body.appendChild(actions);
+    });
+  }
+
+  function profileChecklistEl(pid, withHeading) {
+    const p = PEOPLE[pid];
+    const wrap = document.createElement("div");
+    wrap.className = "profile-check";
+    const score = completeness(p);
+    const top = document.createElement("div");
+    top.className = "profile-check-top";
+    top.textContent = withHeading ? (pid === MY_CLAIM ? `${fullName(p)} (you)` : fullName(p)) : "Your profile";
+    const pct = document.createElement("span");
+    pct.textContent = `${Math.round(score * 100)}%`;
+    top.appendChild(pct);
+    wrap.appendChild(top);
+    const bar = document.createElement("div");
+    bar.className = "progress-bar";
+    const fill = document.createElement("div");
+    fill.style.width = `${Math.round(score * 100)}%`;
+    bar.appendChild(fill);
+    wrap.appendChild(bar);
+    const gaps = gapsFor(p, true, pid === MY_CLAIM);
+    gaps.forEach((g) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "profile-check-item";
+      b.textContent = (g.icon || "＋") + " " + g.todo;
+      b.addEventListener("click", () => openEditForm(pid));
+      wrap.appendChild(b);
+    });
+    if (!gaps.length) {
+      const done = document.createElement("div");
+      done.className = "edit-note";
+      done.textContent = "Everything's filled in.";
+      wrap.appendChild(done);
+    }
+    return wrap;
+  }
+
+  function openProfileWelcome() {
+    const pid = MY_CLAIM;
+    if (!pid || !PEOPLE[pid]) { openClaimPanel(); return; }
+    showImportPanel((body) => {
+      const h = document.createElement("div");
+      h.className = "modal-title";
+      h.textContent = `You're ${fullName(PEOPLE[pid])}`;
+      body.appendChild(h);
+      ["“Go to me” works on every device you sign in on",
+        "Relationships are shown from your point of view",
+        "Calendar reminders use your close family"].forEach((t) => {
+        const r = document.createElement("div");
+        r.className = "claim-benefit";
+        r.textContent = "✓ " + t;
+        body.appendChild(r);
+      });
+      body.appendChild(profileChecklistEl(pid, false));
+      const managed = myManagedIds();
+      if (managed.length) {
+        const mh = document.createElement("div");
+        mh.className = "claim-subhead";
+        mh.textContent = "Profiles you look after";
+        body.appendChild(mh);
+        managed.forEach((m) => body.appendChild(profileChecklistEl(m, true)));
+      }
+      const tip = document.createElement("div");
+      tip.className = "edit-note";
+      tip.textContent = "Looking after a child's or an elder's profile? Open their profile and tap “I look after this profile”. Changes still go to an approver, like any edit.";
+      body.appendChild(tip);
+      const actions = document.createElement("div");
+      actions.className = "edit-actions";
+      const go = document.createElement("button");
+      go.type = "button"; go.className = "edit-btn-primary"; go.textContent = "Done";
+      go.addEventListener("click", closeModal);
+      const sw = document.createElement("button");
+      sw.type = "button"; sw.className = "edit-btn-secondary"; sw.textContent = "That's not me";
+      sw.addEventListener("click", openClaimPanel);
+      actions.appendChild(go); actions.appendChild(sw);
+      body.appendChild(actions);
+    });
+  }
+
+  // Relationship + ownership block for the person popup.
+  function modalIdentityEl(id) {
+    const wrap = document.createElement("div");
+    wrap.className = "modal-identity";
+    const me = knownMeId();
+    if (id === me) {
+      const chip = document.createElement("span");
+      chip.className = "rel-chip";
+      chip.textContent = MY_CLAIM === id ? "✓ This is you" : "This is you (on this device)";
+      wrap.appendChild(chip);
+    } else if (me) {
+      const ways = relationWays(me, id);
+      if (ways.length) {
+        const chip = document.createElement("span");
+        chip.className = "rel-chip";
+        chip.textContent = "Your " + relShort(ways[0]);
+        wrap.appendChild(chip);
+        const ph = document.createElement("div");
+        ph.className = "rel-phrase";
+        ph.textContent = capFirst(ways[0].phrase) + (ways.length > 1 ? ` · related ${ways.length} ways` : "");
+        wrap.appendChild(ph);
+      }
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "rel-btn";
+      btn.textContent = "🔗 How are we related?";
+      btn.addEventListener("click", () => openRelationPanel(me, id));
+      wrap.appendChild(btn);
+    }
+
+    const o = OWNERS[id];
+    const line = document.createElement("div");
+    line.className = "modal-owner";
+    if (o && !o.managed && o.email !== currentUserEmail) {
+      line.textContent = `✓ Claimed by ${o.name || "a family member"}`;
+    } else if (o && o.managed) {
+      line.textContent = o.email === currentUserEmail ? "You look after this profile" : `Looked after by ${ownerDisplayName(o)}`;
+      if (o.email === currentUserEmail) {
+        const stop = document.createElement("button");
+        stop.type = "button"; stop.className = "rel-link"; stop.textContent = "Stop";
+        stop.addEventListener("click", async () => { await setManaged(id, false); openModal(id); });
+        line.appendChild(document.createTextNode(" · "));
+        line.appendChild(stop);
+      }
+    } else if (!o && !PEOPLE[id].deceased) {
+      const claimBtn = document.createElement("button");
+      claimBtn.type = "button"; claimBtn.className = "rel-link"; claimBtn.textContent = "This is me";
+      claimBtn.addEventListener("click", async () => { if (await claimProfile(id)) openProfileWelcome(); });
+      line.appendChild(claimBtn);
+      if (MY_CLAIM) {
+        const manageBtn = document.createElement("button");
+        manageBtn.type = "button"; manageBtn.className = "rel-link"; manageBtn.textContent = "I look after this profile";
+        manageBtn.title = "For children, or elders without a Google account";
+        manageBtn.addEventListener("click", async () => { await setManaged(id, true); openModal(id); });
+        line.appendChild(document.createTextNode(" · "));
+        line.appendChild(manageBtn);
+      }
+    }
+    if (o && isApprover && o.email !== currentUserEmail) {
+      const rm = document.createElement("button");
+      rm.type = "button"; rm.className = "rel-link"; rm.textContent = "Remove claim";
+      rm.addEventListener("click", async () => { await removeClaim(id); openModal(id); });
+      line.appendChild(document.createTextNode(" · "));
+      line.appendChild(rm);
+    }
+    if (line.childNodes.length) wrap.appendChild(line);
+    return wrap;
+  }
+
+  // ---------------- Help fill the tree ----------------
+
+  const TODO_HIDDEN_KEY = "familyTreeTodoHidden";
+  let todoScope = "family";
+  let todoStatus = "";
+  const todoOpen = new Set(["birth"]);
+
+  function todoHidden() {
+    try { return new Set(JSON.parse(localStorage.getItem(TODO_HIDDEN_KEY) || "[]")); } catch (e) { return new Set(); }
+  }
+  function hideTodo(key) {
+    const s = todoHidden();
+    s.add(key);
+    try { localStorage.setItem(TODO_HIDDEN_KEY, JSON.stringify([...s])); } catch (e) {}
+  }
+
+  function ageOf(p) {
+    const y = parseInt(yearOf(p.birthDate), 10);
+    return y ? new Date().getFullYear() - y : null;
+  }
+
+  // Each gap: { cat, key, todo, partial, ... }. withBio adds the "About" line (own profile only).
+  function gapsFor(p, withBio, self) {
+    if (!p) return [];
+    const gaps = [];
+    const bd = parseDateParts(p.birthDate);
+    if (!bd.y) gaps.push({ cat: "birth", key: `birth:${p.id}`, todo: self ? "Add your birth date" : "Add birth date", icon: "🎂" });
+    else if (!bd.m || !bd.day) gaps.push({ cat: "birth", key: `birth:${p.id}`, todo: "Add the exact birth date", partial: true, icon: "🎂" });
+    if (!p.birthPlace) gaps.push({ cat: "birthplace", key: `birthplace:${p.id}`, todo: "Add birthplace", icon: "📍" });
+    if (!p.deceased && !p.residence) gaps.push({ cat: "residence", key: `residence:${p.id}`, todo: self ? "Add where you live" : "Add where they live", icon: "🏠" });
+    if (!THUMBS[p.id]) gaps.push({ cat: "photo", key: `photo:${p.id}`, todo: "Add a photo", icon: "📷" });
+    if (p.deceased && !parseDateParts(p.deathDate).y) gaps.push({ cat: "death", key: `death:${p.id}`, todo: "Add when they passed away", icon: "🕊" });
+    (p.partners || []).forEach((sp) => {
+      if (PEOPLE[sp.id] && !parseDateParts(sp.marriageDate).y) {
+        gaps.push({ cat: "wedding", key: `wedding:${[p.id, sp.id].sort().join("|")}`, todo: `Add wedding date with ${shortName(PEOPLE[sp.id])}`, other: sp.id, icon: "💍" });
+      }
+    });
+    if (withBio && !(p.bio && p.bio.trim())) gaps.push({ cat: "bio", key: `bio:${p.id}`, todo: self ? "Write a line about you" : "Write a line about them", icon: "📝" });
+    return gaps;
+  }
+
+  function completeness(p) {
+    const total = 4 + (p.partners || []).filter((sp) => PEOPLE[sp.id]).length;
+    let missing = 0;
+    gapsFor(p, false).forEach((g) => { missing += g.partial ? 0.5 : 1; });
+    return total ? Math.max(0, (total - missing) / total) : 1;
+  }
+
+  const TODO_CATS = [
+    ["birth", "🎂 Birth dates"],
+    ["photo", "📷 Photos"],
+    ["birthplace", "📍 Birthplaces"],
+    ["residence", "🏠 Where they live"],
+    ["wedding", "💍 Wedding dates"],
+    ["death", "🕊 When they passed away"],
+  ];
+
+  function todoScopeIds() {
+    const me = knownMeId();
+    if (todoScope === "family" && me) return relativesWithin(me, 4);
+    return new Set(Object.keys(PEOPLE));
+  }
+
+  function collectGaps(ids) {
+    const hidden = todoHidden();
+    const byCat = {};
+    TODO_CATS.forEach(([c]) => { byCat[c] = []; });
+    const seen = new Set();
+    ids.forEach((id) => {
+      gapsFor(PEOPLE[id], false).forEach((g) => {
+        if (hidden.has(g.key) || seen.has(g.key)) return;
+        seen.add(g.key);
+        byCat[g.cat].push(Object.assign({ id }, g));
+      });
+    });
+    const me = knownMeId();
+    Object.values(byCat).forEach((list) => list.sort((x, y) => {
+      const rx = me ? (relationWays(me, x.id)[0] || { steps: 99 }).steps : 0;
+      const ry = me ? (relationWays(me, y.id)[0] || { steps: 99 }).steps : 0;
+      return rx - ry;
+    }));
+    return byCat;
+  }
+
+  function dateInputs(existing) {
+    const parts = parseDateParts(existing);
+    const wrap = document.createElement("span");
+    wrap.className = "qf-date";
+    const mk = (ph, val, w) => {
+      const i = document.createElement("input");
+      i.type = "text"; i.inputMode = "numeric"; i.placeholder = ph; i.value = val || ""; i.style.width = w;
+      wrap.appendChild(i);
+      return i;
+    };
+    const y = mk("Year", parts.y, "62px"), m = mk("Mon", parts.m, "48px"), d = mk("Day", parts.day, "44px");
+    return { wrap, value: () => combineDateParts(y.value, m.value, d.value) };
+  }
+
+  async function quickSave(ids, mutate, summary, statusEl) {
+    statusEl.textContent = "Saving…";
+    mutate();
+    ids.forEach((id) => markDirty(id));
+    const res = await refreshAfterEdit(summary, { quiet: true });
+    if (res === "submitted") todoStatus = `Sent for approval: ${summary}. It'll appear once an approver accepts it.`;
+    else if (res === "saved") todoStatus = `Saved: ${summary}.`;
+    else todoStatus = "";
+    if (state.view === "todo") renderTodo();
+  }
+
+  function todoRow(g) {
+    const p = PEOPLE[g.id];
+    const row = document.createElement("div");
+    row.className = "qf-row";
+    const head = document.createElement("div");
+    head.className = "qf-head";
+    const name = document.createElement("span");
+    name.className = "qf-name";
+    name.textContent = g.cat === "wedding" ? `${shortName(p)} & ${shortName(PEOPLE[g.other])}` : fullName(p);
+    name.addEventListener("click", () => openModal(g.id));
+    head.appendChild(name);
+    const me = knownMeId();
+    const w = me && me !== g.id ? relationWays(me, g.id)[0] : null;
+    const rel = document.createElement("span");
+    rel.className = "qf-rel";
+    rel.textContent = [me === g.id ? "you" : w ? "your " + (w.tamil && w.tamil.en ? w.tamil.en : w.english) : "",
+      g.partial ? "only " + yearOf(p.birthDate) : ""].filter(Boolean).join(" · ");
+    head.appendChild(rel);
+    row.appendChild(head);
+
+    const ctl = document.createElement("div");
+    ctl.className = "qf-controls";
+    const status = document.createElement("span");
+    status.className = "qf-status";
+    const save = document.createElement("button");
+    save.type = "button"; save.className = "edit-btn-primary qf-save"; save.textContent = "Save";
+    const nm = fullName(p);
+
+    if (g.cat === "birth" || g.cat === "death") {
+      const field = g.cat === "birth" ? "birthDate" : "deathDate";
+      const di = dateInputs(p[field]);
+      ctl.appendChild(di.wrap);
+      save.addEventListener("click", () => {
+        const v = di.value();
+        if (!v) { status.textContent = "Enter at least the year."; return; }
+        quickSave([g.id], () => { p[field] = v; if (field === "deathDate") p.deceased = true; },
+          `Edit ${nm} (${g.cat === "birth" ? "birth date" : "date of death"})`, status);
+      });
+      ctl.appendChild(save);
+    } else if (g.cat === "wedding") {
+      const sp = (p.partners || []).find((s) => s.id === g.other);
+      const di = dateInputs(sp && sp.marriageDate);
+      ctl.appendChild(di.wrap);
+      save.addEventListener("click", () => {
+        const v = di.value();
+        if (!v) { status.textContent = "Enter at least the year."; return; }
+        quickSave([g.id, g.other], () => {
+          [[g.id, g.other], [g.other, g.id]].forEach(([x, y]) => {
+            const e = (PEOPLE[x].partners || []).find((s) => s.id === y);
+            if (e) e.marriageDate = v;
+          });
+        }, `Edit ${shortName(p)} & ${shortName(PEOPLE[g.other])}'s wedding date`, status);
+      });
+      ctl.appendChild(save);
+    } else if (g.cat === "birthplace" || g.cat === "residence") {
+      const input = document.createElement("input");
+      input.type = "text";
+      input.className = "qf-text";
+      input.placeholder = "Town, district, state";
+      ctl.appendChild(input);
+      save.addEventListener("click", async () => {
+        const v = input.value.trim();
+        if (!v) { status.textContent = "Enter a place."; return; }
+        status.textContent = "Finding it on the map…";
+        const geo = await geocodeOnline(v);
+        const coords = geo ? { lat: geo.lat, lon: geo.lon } : null;
+        quickSave([g.id], () => {
+          if (g.cat === "birthplace") { p.birthPlace = v; p.birthCoords = coords; }
+          else { p.residence = v; p.residenceCoords = coords; }
+        }, `Edit ${nm} (${g.cat === "birthplace" ? "birthplace" : "residence"})`, status);
+      });
+      ctl.appendChild(save);
+    } else if (g.cat === "photo") {
+      const fileIn = document.createElement("input");
+      fileIn.type = "file"; fileIn.accept = "image/*"; fileIn.className = "hidden";
+      const choose = document.createElement("button");
+      choose.type = "button"; choose.className = "edit-btn-primary qf-save"; choose.textContent = "Choose photo";
+      choose.addEventListener("click", () => fileIn.click());
+      fileIn.addEventListener("change", async () => {
+        const f = fileIn.files[0];
+        if (!f) return;
+        status.textContent = "Preparing photo…";
+        try {
+          const imgs = await makeProfileImages(f);
+          pendingExtras.photos[g.id] = { data: imgs.full };
+          pendingExtras.thumbs[g.id] = { data: imgs.thumb };
+          quickSave([], () => {}, `Edit ${nm}`, status);
+        } catch (e) { status.textContent = "Couldn't read that image."; }
+      });
+      ctl.appendChild(fileIn);
+      ctl.appendChild(choose);
+    }
+    const dk = document.createElement("button");
+    dk.type = "button"; dk.className = "qf-dontknow"; dk.textContent = "Don't know";
+    dk.title = "Hide this from your list";
+    dk.addEventListener("click", () => { hideTodo(g.key); renderTodo(); });
+    ctl.appendChild(dk);
+    ctl.appendChild(status);
+    row.appendChild(ctl);
+    return row;
+  }
+
+  function renderTodo() {
+    const root = document.getElementById("todo-content");
+    root.innerHTML = "";
+    const me = knownMeId();
+    if (todoScope === "family" && !me) todoScope = "all";
+
+    const allIds = Object.keys(PEOPLE);
+    const avg = allIds.length ? allIds.reduce((s, id) => s + completeness(PEOPLE[id]), 0) / allIds.length : 1;
+    const top = document.createElement("div");
+    top.className = "todo-top";
+    const prog = document.createElement("div");
+    prog.className = "todo-progress";
+    prog.innerHTML = `<div class="todo-progress-label"><span>Whole tree</span><span>${Math.round(avg * 100)}% complete</span></div>`;
+    const bar = document.createElement("div");
+    bar.className = "progress-bar";
+    const fill = document.createElement("div");
+    fill.style.width = `${Math.round(avg * 100)}%`;
+    bar.appendChild(fill);
+    prog.appendChild(bar);
+    top.appendChild(prog);
+
+    const seg = document.createElement("div");
+    seg.className = "todo-seg";
+    [["family", "Your family"], ["all", "Everyone"]].forEach(([v, t]) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = t;
+      b.className = todoScope === v ? "active" : "";
+      if (v === "family" && !me) { b.disabled = true; b.title = "Claim your profile first (⚙ menu)"; }
+      b.addEventListener("click", () => { todoScope = v; renderTodo(); });
+      seg.appendChild(b);
+    });
+    top.appendChild(seg);
+    root.appendChild(top);
+
+    if (todoStatus) {
+      const st = document.createElement("div");
+      st.className = "todo-status";
+      st.textContent = todoStatus;
+      root.appendChild(st);
+    }
+    if (!me) {
+      const n = document.createElement("div");
+      n.className = "todo-claim-note";
+      n.textContent = "Claim your profile to see your own family's gaps first. ";
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "whats-new-link"; b.textContent = "Claim your profile →";
+      b.addEventListener("click", openClaimPanel);
+      n.appendChild(b);
+      root.appendChild(n);
+    }
+
+    const mine = [me, ...myManagedIds()].filter((x, i, arr) => x && arr.indexOf(x) === i && MY_CLAIM);
+    if (mine.length) {
+      const sec = document.createElement("div");
+      sec.className = "todo-section";
+      sec.innerHTML = `<h3>${mine.length > 1 ? "Your profiles" : "Your profile"}</h3>`;
+      const grid = document.createElement("div");
+      grid.className = "todo-mine";
+      mine.forEach((pid) => grid.appendChild(profileChecklistEl(pid, true)));
+      sec.appendChild(grid);
+      root.appendChild(sec);
+    }
+
+    const ids = todoScopeIds();
+    const elders = [...ids].map((id) => PEOPLE[id])
+      .filter((p) => p && !p.deceased && (ageOf(p) || 0) >= 70 && (!(p.bio && p.bio.trim()) || !THUMBS[p.id]))
+      .sort((x, y) => (ageOf(y) || 0) - (ageOf(x) || 0)).slice(0, 5);
+    if (elders.length) {
+      const sec = document.createElement("div");
+      sec.className = "todo-section";
+      sec.innerHTML = "<h3>Ask while you can</h3><p class=\"todo-hint\">The eldest in your family whose story or photo isn't saved yet.</p>";
+      elders.forEach((p) => {
+        const r = document.createElement("div");
+        r.className = "upcoming-row";
+        const l = document.createElement("span");
+        l.className = "upcoming-label";
+        l.textContent = `${fullName(p)}, ${ageOf(p)}`;
+        const miss = document.createElement("span");
+        miss.className = "upcoming-days";
+        miss.textContent = [!(p.bio && p.bio.trim()) ? "no story yet" : "", !THUMBS[p.id] ? "no photo" : ""].filter(Boolean).join(" · ");
+        r.appendChild(l); r.appendChild(miss);
+        r.addEventListener("click", () => openEditForm(p.id));
+        sec.appendChild(r);
+      });
+      root.appendChild(sec);
+    }
+
+    const byCat = collectGaps(ids);
+    const sec = document.createElement("div");
+    sec.className = "todo-section";
+    sec.innerHTML = `<h3>${todoScope === "family" ? "Gaps in your family" : "Gaps in the whole tree"}</h3>`;
+    TODO_CATS.forEach(([cat, label]) => {
+      const list = byCat[cat];
+      if (!list.length) return;
+      const det = document.createElement("details");
+      det.className = "todo-cat";
+      det.open = todoOpen.has(cat);
+      det.addEventListener("toggle", () => { if (det.open) todoOpen.add(cat); else todoOpen.delete(cat); });
+      const sum = document.createElement("summary");
+      const partial = list.filter((g) => g.partial).length;
+      sum.innerHTML = `<span>${label}</span><span class="todo-count">${list.length}</span>`;
+      if (partial) sum.title = `${partial} only have a year`;
+      det.appendChild(sum);
+      const body = document.createElement("div");
+      body.className = "todo-cat-body";
+      let shown = 0;
+      function more() {
+        list.slice(shown, shown + 20).forEach((g) => body.insertBefore(todoRow(g), moreBtn));
+        shown += 20;
+        moreBtn.classList.toggle("hidden", shown >= list.length);
+        moreBtn.textContent = `Show more (${Math.max(0, list.length - shown)})`;
+      }
+      const moreBtn = document.createElement("button");
+      moreBtn.type = "button"; moreBtn.className = "ghost-btn";
+      moreBtn.addEventListener("click", more);
+      body.appendChild(moreBtn);
+      more();
+      det.appendChild(body);
+      sec.appendChild(det);
+    });
+    if (!TODO_CATS.some(([c]) => byCat[c].length)) {
+      const n = document.createElement("div");
+      n.className = "empty-note";
+      n.textContent = "Nothing missing here.";
+      sec.appendChild(n);
+    }
+    const hiddenCount = todoHidden().size;
+    if (hiddenCount) {
+      const h = document.createElement("button");
+      h.type = "button"; h.className = "rel-link todo-unhide";
+      h.textContent = `Show the ${hiddenCount} you marked “Don't know”`;
+      h.addEventListener("click", () => { try { localStorage.removeItem(TODO_HIDDEN_KEY); } catch (e) {} renderTodo(); });
+      sec.appendChild(h);
+    }
+    root.appendChild(sec);
   }
 
   // ---------------- Calendar file (.ics) ----------------
@@ -2100,6 +3285,7 @@ const db = getFirestore(fbApp);
 
   function render() {
     if (state.dataError) return;
+    clearRelCaches();
     if (state.view === "explorer") renderExplorer();
     else if (state.view === "tree") renderTree();
     else if (state.view === "browse") renderBrowse();
@@ -2108,6 +3294,7 @@ const db = getFirestore(fbApp);
     else if (state.view === "dashboard") renderDashboard();
     else if (state.view === "pending") renderPending();
     else if (state.view === "activity") renderActivity();
+    else if (state.view === "todo") renderTodo();
   }
 
   function showDataError(message) {
@@ -2498,6 +3685,8 @@ const db = getFirestore(fbApp);
     if (!el) return;
     el.innerHTML = `Signed in as<br><strong>${currentUserEmail || ""}</strong><br>${isApprover ? "Approver" : "Viewer (edits need approval)"}`;
     document.getElementById("btn-manage-access").classList.toggle("hidden", !isApprover);
+    const prof = document.getElementById("btn-my-profile");
+    if (prof) prof.textContent = MY_CLAIM && PEOPLE[MY_CLAIM] ? `🙋 Your profile: ${shortName(PEOPLE[MY_CLAIM])}` : "🙋 Claim your profile";
     document.getElementById("btn-import-places").classList.toggle("hidden", !isApprover);
     document.getElementById("tab-pending").classList.toggle("hidden", !isApprover);
     document.getElementById("tab-pending-mobile").classList.toggle("hidden", !isApprover);
@@ -2508,11 +3697,14 @@ const db = getFirestore(fbApp);
     render();
   }
 
-  async function refreshAfterEdit(summary) {
+  // Returns "saved" (approver), "submitted" (sent for approval), "error", or "none".
+  async function refreshAfterEdit(summary, opts) {
+    const quiet = opts && opts.quiet;
     const changes = new Map(dirtyIds);
     dirtyIds = new Map();
     const extras = takeExtras();
-    if (changes.size === 0 && extrasEmpty(extras)) { render(); return; }
+    if (changes.size === 0 && extrasEmpty(extras)) { render(); return "none"; }
+    let result = "error";
     changes.forEach((action, id) => {
       if (action === "delete") EXTRA_COLLECTIONS.forEach((col) => { extras[col][id] = null; });
     });
@@ -2527,7 +3719,7 @@ const db = getFirestore(fbApp);
         ops.push({ ref: doc(db, "people", id), data: action === "delete" ? null : sanitizeForFirestore(PEOPLE[id]) });
       });
       ops.push(...extrasOps(extras));
-      try { await commitWithLog(ops, activityEntry("edit", fullSummary, personIds, stats)); }
+      try { await commitWithLog(ops, activityEntry("edit", fullSummary, personIds, stats)); result = "saved"; }
       catch (e) { alert("Could not save: " + e.message); }
       GENERATIONS = computeGenerations();
       render();
@@ -2536,7 +3728,8 @@ const db = getFirestore(fbApp);
       changes.forEach((action, id) => { proposedPeople[id] = action === "delete" ? null : PEOPLE[id]; });
       try {
         await submitPendingChange(fullSummary, proposedPeople, extras, personIds, stats);
-        alert("Your change has been submitted for approval. It won't appear for others until an approver reviews it.");
+        result = "submitted";
+        if (!quiet) alert("Your change has been submitted for approval. It won't appear for others until an approver reviews it.");
       } catch (e) {
         alert("Could not submit your change: " + e.message);
       }
@@ -2544,6 +3737,7 @@ const db = getFirestore(fbApp);
       GENERATIONS = computeGenerations();
       render();
     }
+    return result;
   }
 
   function parseDateParts(d) {
@@ -3564,10 +4758,26 @@ const db = getFirestore(fbApp);
     if (isApprover) {
       onSnapshot(collection(db, "pendingChanges"), () => refreshPendingBadge());
     }
+    try {
+      const ownersSnap = await getDocs(collection(db, "profileOwners"));
+      const map = {};
+      ownersSnap.forEach((d) => { map[d.id] = d.data(); });
+      applyOwners(map);
+    } catch (e) { /* claims not switched on in the rules yet */ }
+    onSnapshot(collection(db, "profileOwners"), (snap) => {
+      const map = {};
+      snap.forEach((d) => { map[d.id] = d.data(); });
+      applyOwners(map);
+      updateGoToMeLabel();
+      render();
+    }, () => {});
+    getDoc(doc(db, "meta", "kinship")).then((s) => {
+      if (s.exists()) { KINSHIP_OVERRIDES = s.data().terms || {}; render(); }
+    }).catch(() => {});
 
     const hashState = readHash();
     const startId = (hashState && PEOPLE[hashState.id]) ? hashState.id : ROOT_ID;
-    const startView = (hashState && ["explorer", "tree", "browse", "map", "timeline", "dashboard", "activity", "pending"].includes(hashState.view)) ? hashState.view : "explorer";
+    const startView = (hashState && ["explorer", "tree", "browse", "map", "timeline", "dashboard", "activity", "todo", "pending"].includes(hashState.view)) ? hashState.view : "explorer";
 
     state.history = [startId];
     state.historyIndex = 0;
@@ -3576,6 +4786,9 @@ const db = getFirestore(fbApp);
     setView(startView);
     updateGoToMeLabel();
     showWhatsNew();
+    let skipped = false;
+    try { skipped = !!localStorage.getItem("familyTreeClaimSkipped:" + currentUserEmail); } catch (e) {}
+    if (!MY_CLAIM && !skipped && Object.keys(PEOPLE).length) openClaimPanel();
   }
 
   onAuthStateChanged(auth, (user) => {

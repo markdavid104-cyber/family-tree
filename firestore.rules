@@ -41,8 +41,39 @@ service cloud.firestore {
         && request.resource.data.at == request.time
         && request.resource.data.keys().hasOnly(['type', 'summary', 'personIds', 'by', 'byName', 'at', 'stats', 'changeId', 'forName'])
         && request.resource.data.summary is string && request.resource.data.summary.size() <= 300
-        && (request.resource.data.type == 'suggest' || isApprover());
+        && (request.resource.data.type in ['suggest', 'claim', 'manage', 'unmanage'] || isApprover());
       allow update, delete: if false;
+    }
+
+    // Claimed profiles. claims/{email} holds the one profile a Google account
+    // has claimed; profileOwners/{personId} records who claimed (or looks
+    // after) each profile, so a profile can't be claimed twice. Only the
+    // account itself can claim; approvers can remove a wrong claim.
+    function ownerDoc(personId) {
+      return /databases/$(database)/documents/profileOwners/$(personId);
+    }
+    function claimDoc(email) {
+      return /databases/$(database)/documents/claims/$(email);
+    }
+
+    match /claims/{email} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && email == request.auth.token.email
+        && getAfter(ownerDoc(request.resource.data.personId)).data.email == email;
+      allow update: if isSignedIn() && email == request.auth.token.email
+        && getAfter(ownerDoc(request.resource.data.personId)).data.email == email
+        && (resource.data.personId == request.resource.data.personId || !existsAfter(ownerDoc(resource.data.personId)));
+      allow delete: if isSignedIn() && (email == request.auth.token.email || isApprover());
+    }
+
+    match /profileOwners/{personId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && request.resource.data.email == request.auth.token.email
+        && (request.resource.data.managed == true || getAfter(claimDoc(request.auth.token.email)).data.personId == personId);
+      allow update: if isSignedIn() && resource.data.email == request.auth.token.email
+        && request.resource.data.email == request.auth.token.email
+        && (request.resource.data.managed == true || getAfter(claimDoc(request.auth.token.email)).data.personId == personId);
+      allow delete: if isSignedIn() && (resource.data.email == request.auth.token.email || isApprover());
     }
 
     match /photos/{personId} {

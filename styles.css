@@ -661,6 +661,15 @@ button { font-family: inherit; cursor: pointer; }
 .mobile-menu-item:hover { background: var(--bg-alt); }
 .mobile-menu-item.active { background: var(--accent); color: #fff; }
 
+/* Nine tabs don't fit beside the search box on smaller laptop screens:
+   drop the title first, then switch to the menu button. */
+@media (max-width: 1320px) {
+  .brand-name { display: none; }
+}
+@media (max-width: 1150px) {
+  .view-tabs { display: none; }
+  .mobile-nav-wrap { display: block; margin-left: auto; }
+}
 @media (max-width: 900px) {
   .brand-name { display: none; }
   .header-inner { gap: 8px; padding: 8px 12px; }
@@ -748,3 +757,105 @@ button { font-family: inherit; cursor: pointer; }
 /* Map: no square focus box after clicking a pin (keyboard focus still shows a ring) */
 .leaflet-marker-icon:focus { outline: none; }
 .leaflet-marker-icon:focus-visible .map-pin-marker { box-shadow: 0 0 0 3px var(--focus-ring), 0 2px 6px rgba(0,0,0,0.5); }
+
+/* ---------- Relationships ---------- */
+.person-card .pc-rel { font-size: 11px; color: var(--accent-strong); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.modal-identity { margin: 8px 0 4px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.rel-chip { background: var(--accent); color: #fff; border-radius: 999px; padding: 3px 10px; font-size: 13px; font-weight: 600; }
+.rel-phrase { font-size: 12px; color: var(--text-dim); }
+.rel-btn {
+  border: 1px solid var(--border); background: var(--panel); color: var(--text); border-radius: 8px;
+  padding: 5px 10px; font-size: 13px; cursor: pointer; font-family: inherit; margin-top: 2px;
+}
+.rel-btn:hover { border-color: var(--accent); }
+.modal-owner { font-size: 12px; color: var(--text-dim); }
+.rel-link {
+  background: none; border: none; padding: 0; font: inherit; font-size: 12px; color: var(--accent-strong);
+  text-decoration: underline; cursor: pointer;
+}
+.rel-multi { font-size: 13px; font-weight: 600; color: var(--accent-strong); margin: 2px 0 8px; }
+.rel-way { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-top: 10px; background: var(--bg); }
+.rel-way-head { font-family: var(--font-display); font-weight: 600; font-size: 16px; }
+.rel-way-sub { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
+.rel-path { display: flex; flex-direction: column; align-items: flex-start; margin-top: 10px; }
+.rel-node {
+  border: 1px solid var(--border); background: var(--panel); border-radius: 8px; padding: 5px 10px;
+  font-size: 13px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap;
+}
+.rel-node.shared { border-color: var(--accent); border-width: 1.5px; }
+.rel-node-name { cursor: pointer; font-weight: 600; }
+.rel-node-name:hover { text-decoration: underline; }
+.rel-node-note { font-size: 11px; color: var(--text-dim); }
+.rel-arrow { font-size: 11px; color: var(--text-dim); padding: 2px 0 2px 14px; }
+.rel-fix { background: none; border: none; padding: 0; margin-top: 8px; font: inherit; font-size: 11px; color: var(--text-dim); text-decoration: underline; cursor: pointer; }
+.rel-compare { display: grid; grid-template-columns: auto 1fr; gap: 8px 10px; align-items: center; margin: 12px 0; font-size: 13px; }
+.rel-compare select { padding: 6px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--panel); color: var(--text); min-width: 0; width: 100%; font-family: inherit; }
+.rel-compare-result .modal-title { font-size: 18px; }
+
+/* ---------- Claim your profile ---------- */
+.claim-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; margin-top: 8px; background: var(--bg);
+}
+.claim-name { font-weight: 600; font-size: 14px; }
+.claim-hint { font-size: 12px; color: var(--text-dim); }
+.claim-card .edit-btn-primary { white-space: nowrap; }
+.claim-search {
+  width: 100%; margin-top: 12px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--panel); color: var(--text); font-size: 14px; font-family: inherit;
+}
+.claim-notin { margin-top: 12px; font-size: 13px; }
+.claim-notin summary { cursor: pointer; color: var(--accent-strong); }
+.claim-benefit { font-size: 14px; color: var(--text); margin: 4px 0; }
+.claim-subhead { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-dim); margin: 14px 0 4px; }
+.profile-check { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-top: 10px; background: var(--bg); }
+.profile-check-top { display: flex; justify-content: space-between; font-weight: 600; font-size: 14px; }
+.profile-check-top span { color: var(--text-dim); font-weight: 400; font-size: 13px; }
+.progress-bar { height: 7px; background: var(--bg-alt); border-radius: 4px; overflow: hidden; margin: 6px 0 8px; }
+.progress-bar > div { height: 100%; background: var(--accent); border-radius: 4px; }
+.profile-check-item {
+  display: block; width: 100%; text-align: left; border: 1px solid var(--border); background: var(--panel);
+  color: var(--text); border-radius: 8px; padding: 6px 10px; margin-top: 5px; font-size: 13px; cursor: pointer; font-family: inherit;
+}
+.profile-check-item:hover { border-color: var(--accent); }
+
+/* ---------- Help fill the tree ---------- */
+.todo-content { max-width: 900px; }
+.todo-top { display: flex; gap: 16px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 12px; }
+.todo-progress { flex: 1; min-width: 220px; }
+.todo-progress-label { display: flex; justify-content: space-between; font-size: 13px; color: var(--text-dim); }
+.todo-progress .progress-bar { margin-bottom: 0; }
+.todo-seg { display: flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.todo-seg button { border: none; background: var(--panel); color: var(--text); padding: 6px 14px; font-size: 13px; cursor: pointer; font-family: inherit; }
+.todo-seg button.active { background: var(--accent); color: #fff; }
+.todo-seg button:disabled { opacity: 0.5; cursor: not-allowed; }
+.todo-status { background: var(--panel); border: 1px solid var(--accent); border-radius: 8px; padding: 8px 12px; font-size: 13px; margin-bottom: 12px; }
+.todo-claim-note { font-size: 13px; color: var(--text-dim); margin-bottom: 12px; }
+.todo-section { margin-bottom: 20px; }
+.todo-section h3 { font-family: var(--font-display); font-size: 17px; margin: 0 0 8px; }
+.todo-hint { font-size: 12px; color: var(--text-dim); margin: -4px 0 8px; }
+.todo-mine { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+.todo-mine .profile-check { margin-top: 0; }
+.todo-section .upcoming-row { margin-bottom: 6px; }
+.todo-cat { border: 1px solid var(--border); border-radius: 10px; background: var(--panel); margin-bottom: 8px; }
+.todo-cat summary { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; cursor: pointer; font-size: 14px; font-weight: 600; list-style: none; }
+.todo-cat summary::-webkit-details-marker { display: none; }
+.todo-count { background: var(--bg-alt); color: var(--accent-strong); border-radius: 999px; padding: 1px 9px; font-size: 12px; }
+.todo-cat-body { padding: 0 12px 10px; display: flex; flex-direction: column; gap: 6px; }
+.todo-cat-body > .ghost-btn { align-self: flex-start; }
+.qf-row { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: var(--bg); }
+.qf-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.qf-name { font-weight: 600; font-size: 14px; cursor: pointer; }
+.qf-name:hover { text-decoration: underline; }
+.qf-rel { font-size: 12px; color: var(--text-dim); }
+.qf-controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.qf-date { display: inline-flex; gap: 4px; }
+.qf-date input, .qf-text {
+  padding: 5px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel);
+  color: var(--text); font-size: 13px; font-family: inherit;
+}
+.qf-text { min-width: 0; flex: 1 1 180px; }
+.qf-save { padding: 5px 12px; font-size: 13px; }
+.qf-dontknow { background: none; border: 1px solid var(--border); color: var(--text-dim); border-radius: 6px; padding: 5px 10px; font-size: 12px; cursor: pointer; font-family: inherit; }
+.qf-status { font-size: 12px; color: var(--text-dim); }
+.todo-unhide { margin-top: 6px; }
