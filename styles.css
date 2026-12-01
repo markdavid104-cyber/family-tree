@@ -904,3 +904,7 @@ button { font-family: inherit; cursor: pointer; }
 .qf-dontknow { background: none; border: 1px solid var(--border); color: var(--text-dim); border-radius: 6px; padding: 5px 10px; font-size: 12px; cursor: pointer; font-family: inherit; }
 .qf-status { font-size: 12px; color: var(--text-dim); }
 .todo-unhide { margin-top: 6px; }
+
+/* Hints under form fields and inside Help fill categories */
+.edit-hint { font-size: 12px; color: var(--text-dim); margin-top: 4px; }
+.todo-cat-note { font-size: 12px; color: var(--text-dim); margin: 0 0 2px; }

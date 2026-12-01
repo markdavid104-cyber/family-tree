@@ -171,7 +171,11 @@ const db = getFirestore(fbApp);
     const year = parseInt(s.slice(0, 4), 10);
     const month = parseInt(s.slice(4, 6), 10);
     const day = parseInt(s.slice(6, 8), 10);
-    if (!year) return null;
+    if (!year) {
+      // Birthday known without the year, e.g. "12 May".
+      if (month >= 1 && month <= 12 && day >= 1 && day <= 31) return `${day} ${MONTHS[month - 1]}`;
+      return null;
+    }
     if (month >= 1 && month <= 12) {
       if (day >= 1 && day <= 31) return `${day} ${MONTHS[month - 1]} ${year}`;
       return `${MONTHS[month - 1]} ${year}`;
@@ -195,6 +199,8 @@ const db = getFirestore(fbApp);
       return "deceased";
     }
     if (by) return `b. ${by}`;
+    const bd = formatDate(p.birthDate);
+    if (bd) return `b. ${bd}`;
     return "";
   }
 
@@ -468,7 +474,7 @@ const db = getFirestore(fbApp);
       const info = document.createElement("div");
       info.className = "marriage-info";
       const bits = [];
-      if (sp.marriageDate) bits.push("m. " + formatDate(sp.marriageDate));
+      if (formatDate(sp.marriageDate)) bits.push("m. " + formatDate(sp.marriageDate));
       if (sp.weddingPlace) bits.push(sp.weddingPlace);
       info.textContent = bits.join(" · ");
       spouseWrap.appendChild(info);
@@ -579,7 +585,7 @@ const db = getFirestore(fbApp);
 
     const lifeWrap = document.createElement("div");
     const bd = formatDate(p.birthDate);
-    lifeWrap.appendChild(row(`Born: ${bd || "Unknown"}${p.birthPlace ? " in " + p.birthPlace : ""}`));
+    lifeWrap.appendChild(row(`Born: ${bd || "Unknown"}${bd && !yearOf(p.birthDate) ? " (year unknown)" : ""}${p.birthPlace ? " in " + p.birthPlace : ""}`));
     if (p.residence && !p.deceased) lifeWrap.appendChild(row(`Lives in: ${p.residence}`));
     if (p.deceased) {
       const dd = formatDate(p.deathDate);
@@ -636,7 +642,7 @@ const db = getFirestore(fbApp);
         const line = document.createElement("div");
         line.className = "modal-row";
         const bits = [shortName(other) + " " + (other ? other.lastName || "" : "")];
-        if (sp.marriageDate) bits.push("married " + formatDate(sp.marriageDate));
+        if (formatDate(sp.marriageDate)) bits.push("married " + formatDate(sp.marriageDate) + (yearOf(sp.marriageDate) ? "" : " (year unknown)"));
         if (sp.weddingPlace) bits.push("in " + sp.weddingPlace);
         line.textContent = bits.join(" — ");
         line.style.cursor = "pointer";
@@ -2768,6 +2774,12 @@ const db = getFirestore(fbApp);
   let todoScope = "family";
   let todoStatus = "";
   const todoOpen = new Set(["birth"]);
+  const TODO_CAT_NOTES = {
+    birth: "Most useful: add the day and month so their birthday shows up. Add the year too if you know it.",
+    birthdm: "Add the day and month so their birthday shows up in reminders.",
+    birthyear: "Their birthday already shows up. Add the year if anyone knows it.",
+    wedding: "Day and month are enough for anniversary reminders; add the year if known.",
+  };
 
   function todoHidden() {
     try { return new Set(JSON.parse(localStorage.getItem(TODO_HIDDEN_KEY) || "[]")); } catch (e) { return new Set(); }
@@ -2783,16 +2795,23 @@ const db = getFirestore(fbApp);
     if (!p) return [];
     const gaps = [];
     const bd = parseDateParts(p.birthDate);
-    if (!bd.y) gaps.push({ cat: "birth", key: `birth:${p.id}`, todo: self ? "Add your birth date" : "Add birth date", icon: "🎂" });
-    else if (!bd.m || !bd.day) gaps.push({ cat: "birth", key: `birth:${p.id}`, todo: "Add the exact birth date", partial: true, icon: "🎂" });
+    const hasDayMonth = !!(bd.m && bd.day);
+    if (!hasDayMonth && !bd.y) gaps.push({ cat: "birth", key: `birth:${p.id}`, todo: self ? "Add your birthday" : "Add birthday", icon: "🎂" });
+    else if (!hasDayMonth) gaps.push({ cat: "birthdm", key: `birth:${p.id}`, todo: "Add the birthday's day and month", partial: true, note: "only " + bd.y, icon: "🎂" });
+    else if (!bd.y) gaps.push({ cat: "birthyear", key: `birthyear:${p.id}`, todo: "Add the birth year, if known", partial: true, note: formatDate(p.birthDate) + " known", icon: "📅" });
     if (!p.birthPlace) gaps.push({ cat: "birthplace", key: `birthplace:${p.id}`, todo: "Add birthplace", icon: "📍" });
     if (!p.deceased && !p.residence) gaps.push({ cat: "residence", key: `residence:${p.id}`, todo: self ? "Add where you live" : "Add where they live", icon: "🏠" });
     if (!THUMBS[p.id]) gaps.push({ cat: "photo", key: `photo:${p.id}`, todo: "Add a photo", icon: "📷" });
     if (p.deceased && !parseDateParts(p.deathDate).y) gaps.push({ cat: "death", key: `death:${p.id}`, todo: "Add when they passed away", icon: "🕊" });
     (p.partners || []).forEach((sp) => {
-      if (PEOPLE[sp.id] && !parseDateParts(sp.marriageDate).y) {
-        gaps.push({ cat: "wedding", key: `wedding:${[p.id, sp.id].sort().join("|")}`, todo: `Add wedding date with ${shortName(PEOPLE[sp.id])}`, other: sp.id, icon: "💍" });
-      }
+      if (!PEOPLE[sp.id]) return;
+      const md = parseDateParts(sp.marriageDate);
+      const hasDM = !!(md.m && md.day);
+      if (hasDM && md.y) return;
+      // Day + month is what anniversary reminders need; the year is a bonus.
+      const note = hasDM ? formatDate(sp.marriageDate) + " known" : md.y ? "only " + md.y : "";
+      gaps.push({ cat: "wedding", key: `wedding:${[p.id, sp.id].sort().join("|")}`, todo: `Add wedding date with ${shortName(PEOPLE[sp.id])}`,
+        other: sp.id, icon: "💍", partial: hasDM || !!md.y, note });
     });
     if (withBio && !(p.bio && p.bio.trim())) gaps.push({ cat: "bio", key: `bio:${p.id}`, todo: self ? "Write a line about you" : "Write a line about them", icon: "📝" });
     return gaps;
@@ -2806,12 +2825,14 @@ const db = getFirestore(fbApp);
   }
 
   const TODO_CATS = [
-    ["birth", "🎂 Birth dates"],
+    ["birth", "🎂 Birthday missing"],
+    ["birthdm", "🎂 Only the birth year known"],
     ["photo", "📷 Photos"],
     ["birthplace", "📍 Birthplaces"],
     ["residence", "🏠 Where they live"],
     ["wedding", "💍 Wedding dates"],
     ["death", "🕊 When they passed away"],
+    ["birthyear", "📅 Birth year missing"],
   ];
 
   function todoScopeIds() {
@@ -2882,7 +2903,7 @@ const db = getFirestore(fbApp);
     const rel = document.createElement("span");
     rel.className = "qf-rel";
     rel.textContent = [me === g.id ? "you" : w ? "your " + relCompact(w) : "",
-      g.partial ? "only " + yearOf(p.birthDate) : ""].filter(Boolean).join(" · ");
+      g.note || ""].filter(Boolean).join(" · ");
     head.appendChild(rel);
     row.appendChild(head);
 
@@ -2894,15 +2915,16 @@ const db = getFirestore(fbApp);
     save.type = "button"; save.className = "edit-btn-primary qf-save"; save.textContent = "Save";
     const nm = fullName(p);
 
-    if (g.cat === "birth" || g.cat === "death") {
-      const field = g.cat === "birth" ? "birthDate" : "deathDate";
+    if (["birth", "birthdm", "birthyear", "death"].includes(g.cat)) {
+      const field = g.cat === "death" ? "deathDate" : "birthDate";
       const di = dateInputs(p[field]);
       ctl.appendChild(di.wrap);
       save.addEventListener("click", () => {
         const v = di.value();
-        if (!v) { status.textContent = "Enter at least the year."; return; }
+        if (!v) { status.textContent = field === "birthDate" ? "Enter the day and month (year optional)." : "Enter at least the year."; return; }
+        if (field === "deathDate" && !parseDateParts(v).y) { status.textContent = "Enter at least the year."; return; }
         quickSave([g.id], () => { p[field] = v; if (field === "deathDate") p.deceased = true; },
-          `Edit ${nm} (${g.cat === "birth" ? "birth date" : "date of death"})`, status);
+          `Edit ${nm} (${field === "birthDate" ? "birth date" : "date of death"})`, status);
       });
       ctl.appendChild(save);
     } else if (g.cat === "wedding") {
@@ -2911,7 +2933,7 @@ const db = getFirestore(fbApp);
       ctl.appendChild(di.wrap);
       save.addEventListener("click", () => {
         const v = di.value();
-        if (!v) { status.textContent = "Enter at least the year."; return; }
+        if (!v) { status.textContent = "Enter the day and month (year optional)."; return; }
         quickSave([g.id, g.other], () => {
           [[g.id, g.other], [g.other, g.id]].forEach(([x, y]) => {
             const e = (PEOPLE[x].partners || []).find((s) => s.id === y);
@@ -3051,6 +3073,12 @@ const db = getFirestore(fbApp);
       det.appendChild(sum);
       const body = document.createElement("div");
       body.className = "todo-cat-body";
+      if (TODO_CAT_NOTES[cat]) {
+        const n = document.createElement("div");
+        n.className = "todo-cat-note";
+        n.textContent = TODO_CAT_NOTES[cat];
+        body.appendChild(n);
+      }
       let shown = 0;
       function more() {
         list.slice(shown, shown + 20).forEach((g) => body.insertBefore(todoRow(g), moreBtn));
@@ -3834,8 +3862,10 @@ const db = getFirestore(fbApp);
 
   function combineDateParts(y, m, day) {
     y = (y || "").trim(); m = (m || "").trim(); day = (day || "").trim();
-    if (!y) return null;
-    const yy = y.padStart(4, "0").slice(-4);
+    // The year is optional: day + month alone is enough for birthday reminders
+    // and is stored with year 0000.
+    if (!y && !(m && day)) return null;
+    const yy = y ? y.padStart(4, "0").slice(-4) : "0000";
     const mm = m ? m.padStart(2, "0") : "00";
     const dd = day ? day.padStart(2, "0") : "00";
     return yy + mm + dd;
@@ -4025,7 +4055,7 @@ const db = getFirestore(fbApp);
     genderWrap.appendChild(genderLabel); genderWrap.appendChild(genderSelect);
     body.appendChild(genderWrap);
 
-    function dateFieldGroup(labelText, value, onChange) {
+    function dateFieldGroup(labelText, value, onChange, hint) {
       const wrap = document.createElement("div");
       wrap.className = "edit-form-row";
       const label = document.createElement("label");
@@ -4043,10 +4073,17 @@ const db = getFirestore(fbApp);
       yInput.addEventListener("input", emit); mInput.addEventListener("input", emit); dInput.addEventListener("input", emit);
       group.appendChild(yInput); group.appendChild(mInput); group.appendChild(dInput);
       wrap.appendChild(label); wrap.appendChild(group);
+      if (hint) {
+        const h = document.createElement("div");
+        h.className = "edit-hint";
+        h.textContent = hint;
+        wrap.appendChild(h);
+      }
       return wrap;
     }
 
-    body.appendChild(dateFieldGroup("Born (year / month / day)", draft.birthDate, (v) => { draft.birthDate = v; }));
+    body.appendChild(dateFieldGroup("Born (year / month / day)", draft.birthDate, (v) => { draft.birthDate = v; },
+      "Year is optional: day and month are enough for birthday reminders."));
     body.appendChild(bindText("Birthplace", "birthPlace"));
     body.appendChild(bindText("Currently residing in", "residence"));
 
