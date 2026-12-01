@@ -23,10 +23,28 @@ service cloud.firestore {
       allow write: if isApprover();
     }
 
+    // Pending changes can carry phone numbers/emails, so only approvers read them.
     match /pendingChanges/{changeId} {
-      allow read: if isSignedIn();
+      allow read: if isApprover();
       allow create: if isSignedIn();
       allow update, delete: if isApprover();
+    }
+
+    match /photos/{personId} {
+      allow read: if isSignedIn();
+      allow write: if isApprover();
+    }
+
+    match /thumbs/{personId} {
+      allow read: if isSignedIn();
+      allow write: if isApprover();
+    }
+
+    // Phone numbers and emails: approvers only. To let every signed-in
+    // viewer see them, change the read line to: allow read: if isSignedIn();
+    match /contacts/{personId} {
+      allow read: if isApprover();
+      allow write: if isApprover();
     }
 
     match /allowlist/{email} {

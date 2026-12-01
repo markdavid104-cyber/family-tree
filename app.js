@@ -338,6 +338,13 @@ const db = getFirestore(fbApp);
       return div;
     }
     div.className = `person-card gender-${genderClass(p)}${opts.focused ? " focused" : ""}${p.deceased ? " deceased" : ""}`;
+    if (THUMBS[id]) {
+      const im = document.createElement("img");
+      im.className = "pc-photo";
+      im.src = THUMBS[id];
+      im.alt = "";
+      div.appendChild(im);
+    }
     const name = document.createElement("div");
     name.className = "pc-name";
     name.textContent = shortName(p);
@@ -465,6 +472,17 @@ const db = getFirestore(fbApp);
     const body = document.getElementById("modal-body");
     body.innerHTML = "";
 
+    if (THUMBS[id]) {
+      const photo = document.createElement("img");
+      photo.className = "modal-photo";
+      photo.alt = fullName(p);
+      photo.src = THUMBS[id];
+      body.appendChild(photo);
+      getDoc(doc(db, "photos", id)).then((s) => {
+        if (s.exists() && currentModalId === id) photo.src = s.data().data;
+      }).catch(() => {});
+    }
+
     const title = document.createElement("div");
     title.className = "modal-title";
     title.textContent = fullName(p);
@@ -519,6 +537,41 @@ const db = getFirestore(fbApp);
       lifeWrap.appendChild(row(`Died: ${dd || "Unknown date"}`));
     }
     section("Life", lifeWrap);
+
+    if (p.bio && p.bio.trim()) {
+      const bio = document.createElement("div");
+      bio.className = "modal-bio";
+      bio.textContent = p.bio.trim();
+      section("About", bio);
+    }
+
+    if (!p.deceased) {
+      const contactWrap = document.createElement("div");
+      const contactSection = document.createElement("div");
+      contactSection.className = "modal-section hidden";
+      const contactHeading = document.createElement("h4");
+      contactHeading.textContent = "Contact";
+      contactSection.appendChild(contactHeading);
+      contactSection.appendChild(contactWrap);
+      body.appendChild(contactSection);
+      getDoc(doc(db, "contacts", id)).then((s) => {
+        if (!s.exists() || currentModalId !== id) return;
+        const c = s.data();
+        const links = [];
+        if (c.phone) links.push(["📞 " + c.phone, "tel:" + c.phone.replace(/[^\d+]/g, "")]);
+        if (c.phone) links.push(["WhatsApp", "https://wa.me/" + c.phone.replace(/[^\d]/g, "")]);
+        if (c.email) links.push(["✉️ " + c.email, "mailto:" + c.email]);
+        links.forEach(([text, href]) => {
+          const a = document.createElement("a");
+          a.className = "modal-contact-link";
+          a.href = href;
+          a.textContent = text;
+          if (href.startsWith("https://")) { a.target = "_blank"; a.rel = "noopener"; }
+          contactWrap.appendChild(a);
+        });
+        if (links.length) contactSection.classList.remove("hidden");
+      }).catch(() => {});
+    }
 
     if (p.motherId || p.fatherId) {
       section("Parents", chipList([p.motherId, p.fatherId].filter(Boolean)));
@@ -679,15 +732,25 @@ const db = getFirestore(fbApp);
     box.style.width = (n.width * UNIT_W) + "px";
 
     const card = document.createElement("div");
-    card.className = `tree-card gender-${genderClass(p)}${p.deceased ? " deceased" : ""}`;
+    card.className = `tree-card gender-${genderClass(p)}${p.deceased ? " deceased" : ""}${THUMBS[n.id] ? " has-photo" : ""}`;
+    if (THUMBS[n.id]) {
+      const im = document.createElement("img");
+      im.className = "tc-photo";
+      im.src = THUMBS[n.id];
+      im.alt = "";
+      card.appendChild(im);
+    }
     const name = document.createElement("div");
     name.className = "tc-name";
     name.textContent = shortName(p) + (p.lastName ? " " + p.lastName : "");
     const sub = document.createElement("div");
     sub.className = "tc-sub";
     sub.textContent = lifespanText(p);
-    card.appendChild(name);
-    card.appendChild(sub);
+    const text = document.createElement("div");
+    text.className = "tc-text";
+    text.appendChild(name);
+    text.appendChild(sub);
+    card.appendChild(text);
     card.addEventListener("click", () => openModal(n.id));
 
     if (n.hasChildren) {
@@ -1639,11 +1702,79 @@ const db = getFirestore(fbApp);
     PEOPLE = data;
   }
 
-  async function submitPendingChange(summary, proposedPeople) {
+  // Photos, thumbnails and contact details live in their own collections so
+  // they can have their own read rules and aren't downloaded with every person.
+  // Queued here by the edit form; value null means "delete".
+  let THUMBS = {};
+  let pendingExtras = { photos: {}, thumbs: {}, contacts: {} };
+  const EXTRA_COLLECTIONS = ["photos", "thumbs", "contacts"];
+
+  function takeExtras() {
+    const e = pendingExtras;
+    pendingExtras = { photos: {}, thumbs: {}, contacts: {} };
+    return e;
+  }
+
+  function extrasEmpty(e) {
+    return EXTRA_COLLECTIONS.every((c) => !Object.keys(e[c] || {}).length);
+  }
+
+  function writeExtras(e) {
+    const writes = [];
+    EXTRA_COLLECTIONS.forEach((col) => {
+      Object.entries(e[col] || {}).forEach(([id, val]) => {
+        writes.push(val === null ? deleteDoc(doc(db, col, id)) : setDoc(doc(db, col, id), val));
+      });
+    });
+    return writes;
+  }
+
+  function loadImageFile(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("That file couldn't be opened as a picture. Try a JPG or PNG.")); };
+      img.src = url;
+    });
+  }
+
+  function drawToJpeg(img, size, square, quality) {
+    const w = img.naturalWidth, h = img.naturalHeight;
+    let sx = 0, sy = 0, sw = w, sh = h, dw, dh;
+    if (square) {
+      const s = Math.min(w, h);
+      sx = (w - s) / 2; sy = (h - s) / 2; sw = sh = s;
+      dw = dh = Math.min(size, s);
+    } else {
+      const scale = Math.min(1, size / Math.max(w, h));
+      dw = Math.round(w * scale); dh = Math.round(h * scale);
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = dw; canvas.height = dh;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, dw, dh);
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
+    return canvas.toDataURL("image/jpeg", quality);
+  }
+
+  // Profile-sized (480px) photo plus a 96px square thumbnail, both small enough
+  // to store directly in Firestore on the free plan.
+  async function makeProfileImages(file) {
+    const img = await loadImageFile(file);
+    return { full: drawToJpeg(img, 480, false, 0.82), thumb: drawToJpeg(img, 96, true, 0.75) };
+  }
+
+  async function submitPendingChange(summary, proposedPeople, extras) {
     const changeRef = doc(collection(db, "pendingChanges"));
+    const e = extras || { photos: {}, thumbs: {}, contacts: {} };
     await setDoc(changeRef, {
       summary,
       proposedPeople: sanitizeForFirestore(proposedPeople),
+      proposedPhotos: e.photos,
+      proposedThumbs: e.thumbs,
+      proposedContacts: e.contacts,
       submittedBy: currentUserEmail,
       submittedAt: serverTimestamp(),
       status: "pending",
@@ -1668,7 +1799,11 @@ const db = getFirestore(fbApp);
   async function refreshAfterEdit(summary) {
     const changes = new Map(dirtyIds);
     dirtyIds = new Map();
-    if (changes.size === 0) { render(); return; }
+    const extras = takeExtras();
+    if (changes.size === 0 && extrasEmpty(extras)) { render(); return; }
+    changes.forEach((action, id) => {
+      if (action === "delete") EXTRA_COLLECTIONS.forEach((col) => { extras[col][id] = null; });
+    });
 
     if (isApprover) {
       const writes = [];
@@ -1676,6 +1811,7 @@ const db = getFirestore(fbApp);
         if (action === "delete") writes.push(deleteDoc(doc(db, "people", id)));
         else writes.push(setDoc(doc(db, "people", id), sanitizeForFirestore(PEOPLE[id])));
       });
+      writes.push(...writeExtras(extras));
       try { await Promise.all(writes); } catch (e) { alert("Could not save: " + e.message); }
       GENERATIONS = computeGenerations();
       render();
@@ -1683,7 +1819,7 @@ const db = getFirestore(fbApp);
       const proposedPeople = {};
       changes.forEach((action, id) => { proposedPeople[id] = action === "delete" ? null : PEOPLE[id]; });
       try {
-        await submitPendingChange(summary || "Requested change", proposedPeople);
+        await submitPendingChange(summary || "Requested change", proposedPeople, extras);
         alert("Your change has been submitted for approval. It won't appear for others until an approver reviews it.");
       } catch (e) {
         alert("Could not submit your change: " + e.message);
@@ -1764,8 +1900,93 @@ const db = getFirestore(fbApp);
 
     const note = document.createElement("div");
     note.className = "edit-note";
-    note.textContent = "Saved on this device only. Open the ⚙ menu → “Copy data as text” and send it back to have your edits published for everyone.";
+    note.textContent = isApprover
+      ? "You're an approver, so changes save immediately for everyone."
+      : "Your changes will be sent to an approver for review before anyone else sees them.";
     body.appendChild(note);
+
+    // Photo: undefined = unchanged, null = remove, {full, thumb} = new picture.
+    let photoChange;
+    const photoRow = document.createElement("div");
+    photoRow.className = "edit-photo-row";
+    const photoPreview = document.createElement("div");
+    photoPreview.className = "edit-photo-preview";
+    const photoControls = document.createElement("div");
+    photoControls.className = "edit-photo-controls";
+    const photoInput = document.createElement("input");
+    photoInput.type = "file";
+    photoInput.accept = "image/*";
+    photoInput.className = "hidden";
+    const choosePhotoBtn = document.createElement("button");
+    choosePhotoBtn.type = "button";
+    choosePhotoBtn.className = "edit-btn-secondary";
+    const removePhotoBtn = document.createElement("button");
+    removePhotoBtn.type = "button";
+    removePhotoBtn.className = "rm-btn";
+    removePhotoBtn.textContent = "Remove photo";
+    const photoStatus = document.createElement("div");
+    photoStatus.className = "edit-photo-status";
+
+    function showPhoto(src) {
+      photoPreview.innerHTML = "";
+      if (src) {
+        const im = document.createElement("img");
+        im.src = src;
+        im.alt = "";
+        photoPreview.appendChild(im);
+      } else {
+        photoPreview.textContent = (shortName(p) || "?").charAt(0).toUpperCase();
+      }
+      choosePhotoBtn.textContent = src ? "Change photo" : "Add photo";
+      removePhotoBtn.classList.toggle("hidden", !src);
+    }
+    showPhoto(THUMBS[id] || null);
+    if (THUMBS[id]) {
+      getDoc(doc(db, "photos", id)).then((s) => {
+        if (photoChange === undefined && s.exists()) showPhoto(s.data().data);
+      }).catch(() => {});
+    }
+
+    choosePhotoBtn.addEventListener("click", () => photoInput.click());
+    photoInput.addEventListener("change", async () => {
+      const file = photoInput.files[0];
+      photoInput.value = "";
+      if (!file) return;
+      photoStatus.textContent = "Preparing photo…";
+      try {
+        photoChange = await makeProfileImages(file);
+        showPhoto(photoChange.full);
+        photoStatus.textContent = "";
+      } catch (e) {
+        photoStatus.textContent = e.message;
+      }
+    });
+    removePhotoBtn.addEventListener("click", () => {
+      photoChange = null;
+      showPhoto(null);
+    });
+
+    photoControls.appendChild(choosePhotoBtn);
+    photoControls.appendChild(removePhotoBtn);
+    photoControls.appendChild(photoStatus);
+    photoRow.appendChild(photoPreview);
+    photoRow.appendChild(photoControls);
+    photoRow.appendChild(photoInput);
+    body.appendChild(photoRow);
+
+    const bioWrap = document.createElement("div");
+    bioWrap.className = "edit-form-row";
+    const bioLabel = document.createElement("label");
+    bioLabel.textContent = "About";
+    const bioInput = document.createElement("textarea");
+    bioInput.className = "edit-textarea";
+    bioInput.rows = 4;
+    bioInput.placeholder = "A few lines about this person — work, interests, memories…";
+    bioInput.value = draft.bio || "";
+    bioInput.addEventListener("input", () => { draft.bio = bioInput.value; });
+    bioWrap.appendChild(bioLabel);
+    bioWrap.appendChild(bioInput);
+    body.appendChild(bioWrap);
 
     function textField(labelText, value, onInput, placeholder) {
       const wrap = document.createElement("div");
@@ -1836,6 +2057,32 @@ const db = getFirestore(fbApp);
     body.appendChild(bindText("Birthplace", "birthPlace"));
     body.appendChild(bindText("Currently residing in", "residence"));
 
+    // Contact details are stored separately (see firestore.rules) and loaded on demand.
+    const contactOriginal = { phone: "", email: "" };
+    const contactDraft = { phone: "", email: "" };
+    const contactRow = document.createElement("div");
+    contactRow.className = "edit-form-two-col";
+    const phoneField = textField("Phone", "", null, "+91 98765 43210");
+    phoneField.input.type = "tel";
+    phoneField.input.addEventListener("input", () => { contactDraft.phone = phoneField.input.value; });
+    const emailField = textField("Email", "", null, "name@example.com");
+    emailField.input.type = "email";
+    emailField.input.addEventListener("input", () => { contactDraft.email = emailField.input.value; });
+    contactRow.appendChild(phoneField.wrap);
+    contactRow.appendChild(emailField.wrap);
+    contactRow.style.display = draft.deceased ? "none" : "";
+    body.appendChild(contactRow);
+    if (!isNew) {
+      getDoc(doc(db, "contacts", id)).then((s) => {
+        if (!s.exists()) return;
+        const c = s.data();
+        contactOriginal.phone = c.phone || "";
+        contactOriginal.email = c.email || "";
+        if (!phoneField.input.value) { phoneField.input.value = contactOriginal.phone; contactDraft.phone = contactOriginal.phone; }
+        if (!emailField.input.value) { emailField.input.value = contactOriginal.email; contactDraft.email = contactOriginal.email; }
+      }).catch(() => {});
+    }
+
     const deceasedWrap = document.createElement("div");
     deceasedWrap.className = "edit-checkbox-row";
     const deceasedCb = document.createElement("input");
@@ -1850,6 +2097,7 @@ const db = getFirestore(fbApp);
     deceasedCb.addEventListener("change", () => {
       draft.deceased = deceasedCb.checked;
       deathDateRow.style.display = draft.deceased ? "" : "none";
+      contactRow.style.display = draft.deceased ? "none" : "";
     });
     body.appendChild(deathDateRow);
 
@@ -1980,6 +2228,15 @@ const db = getFirestore(fbApp);
           const g = await geocodeOnline(text);
           draft[coordsKey] = g ? { lat: g.lat, lon: g.lon } : null;
         }
+      }
+      if (photoChange !== undefined) {
+        pendingExtras.photos[id] = photoChange ? { data: photoChange.full } : null;
+        pendingExtras.thumbs[id] = photoChange ? { data: photoChange.thumb } : null;
+      }
+      const phone = (contactDraft.phone || "").trim();
+      const email = (contactDraft.email || "").trim();
+      if (phone !== contactOriginal.phone.trim() || email !== contactOriginal.email.trim()) {
+        pendingExtras.contacts[id] = (phone || email) ? { phone, email } : null;
       }
       Object.assign(p, draft);
       markDirty(id);
@@ -2325,6 +2582,34 @@ const db = getFirestore(fbApp);
         });
         card.appendChild(chipWrap);
 
+        const changeExtras = {
+          photos: change.proposedPhotos || {},
+          thumbs: change.proposedThumbs || {},
+          contacts: change.proposedContacts || {},
+        };
+        const extraNotes = [];
+        Object.entries(changeExtras.thumbs).forEach(([pid, val]) => {
+          if (val && val.data) {
+            const im = document.createElement("img");
+            im.className = "pending-photo";
+            im.src = val.data;
+            im.alt = "New photo";
+            card.appendChild(im);
+          } else if (PEOPLE[pid]) {
+            extraNotes.push(`remove ${shortName(PEOPLE[pid])}'s photo`);
+          }
+        });
+        Object.entries(changeExtras.contacts).forEach(([pid, val]) => {
+          if (!PEOPLE[pid] && !change.proposedPeople?.[pid]) return;
+          extraNotes.push(val ? `contact: ${[val.phone, val.email].filter(Boolean).join(", ")}` : "remove contact details");
+        });
+        if (extraNotes.length) {
+          const en = document.createElement("div");
+          en.className = "pending-card-meta";
+          en.textContent = extraNotes.join(" · ");
+          card.appendChild(en);
+        }
+
         const actions = document.createElement("div");
         actions.className = "pending-card-actions";
         const approveBtn = document.createElement("button");
@@ -2336,6 +2621,7 @@ const db = getFirestore(fbApp);
               const proposed = change.proposedPeople[pid];
               return proposed ? setDoc(doc(db, "people", pid), sanitizeForFirestore(proposed)) : deleteDoc(doc(db, "people", pid));
             });
+            writes.push(...writeExtras(changeExtras));
             await Promise.all(writes);
             await setDoc(doc(db, "pendingChanges", change.id), { status: "approved" }, { merge: true });
             await loadPeopleFromFirestore();
@@ -2527,6 +2813,13 @@ const db = getFirestore(fbApp);
     if (metaSnap.exists() && metaSnap.data().rootId) ROOT_ID = metaSnap.data().rootId;
     GENERATIONS = computeGenerations();
     refreshPendingBadge();
+
+    onSnapshot(collection(db, "thumbs"), (snap) => {
+      const t = {};
+      snap.forEach((d) => { if (d.data().data) t[d.id] = d.data().data; });
+      THUMBS = t;
+      render();
+    }, () => {});
 
     onSnapshot(collection(db, "people"), (snap) => {
       const data = {};
