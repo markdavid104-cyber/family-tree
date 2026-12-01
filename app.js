@@ -2168,22 +2168,27 @@ const db = getFirestore(fbApp);
         if (d) w.tamil = Object.assign(d, w.tamil && w.tamil.desc ? { desc: w.tamil.desc } : {});
       }
       const o = KINSHIP_OVERRIDES[w.phrase];
-      if (o) w.tamil = Object.assign({}, w.tamil || {}, { en: o.en || (w.tamil && w.tamil.en) || "", ta: o.ta || "", custom: true });
+      if (o) w.tamil = Object.assign({}, w.tamil || {}, { en: o.en || (w.tamil && w.tamil.en) || "", ta: o.ta || o.en || "", custom: true });
     });
     relCache.set(key, ways);
     return ways;
   }
 
-  // Full label: "Periyappa · பெரியப்பா · uncle".
+  // The Tamil word, in Tamil script.
+  function taWord(w) {
+    return w && w.tamil ? (w.tamil.ta || w.tamil.en || "") : "";
+  }
+  // Full label: "பெரியப்பா · uncle".
   function relShort(w) {
     if (!w) return "";
-    if (w.tamil && w.tamil.en) return [w.tamil.en, w.tamil.ta, w.english].filter(Boolean).join(" · ");
-    return w.english;
+    const ta = taWord(w);
+    return ta ? `${ta} · ${w.english}` : w.english;
   }
-  // Compact label for small spaces: "Periyappa (uncle)".
+  // Compact label for small spaces: "பெரியப்பா (uncle)".
   function relCompact(w) {
     if (!w) return "";
-    return w.tamil && w.tamil.en ? `${w.tamil.en} (${w.english})` : w.english;
+    const ta = taWord(w);
+    return ta ? `${ta} (${w.english})` : w.english;
   }
 
   function knownMeId() {
@@ -2222,17 +2227,17 @@ const db = getFirestore(fbApp);
     card.className = "rel-way";
     const head = document.createElement("div");
     head.className = "rel-way-head";
-    head.textContent = w.tamil && w.tamil.en ? `${w.tamil.en}${w.tamil.ta ? " · " + w.tamil.ta : ""}` : capFirst(w.english);
+    head.textContent = taWord(w) || capFirst(w.english);
     card.appendChild(head);
     if (w.tamil && w.tamil.desc) {
       const d = document.createElement("div");
       d.className = "rel-way-sub";
-      d.textContent = `${w.tamil.desc.en} · ${w.tamil.desc.ta}`;
+      d.textContent = w.tamil.desc.ta;
       card.appendChild(d);
     }
     const en = document.createElement("div");
     en.className = "rel-way-sub";
-    en.textContent = `${capFirst(w.phrase)}${w.tamil && w.tamil.en ? " · English: " + w.english : ""}`;
+    en.textContent = `${capFirst(w.english)} · ${w.phrase}`;
     card.appendChild(en);
 
     const path = document.createElement("div");
@@ -2273,16 +2278,14 @@ const db = getFirestore(fbApp);
     fix.textContent = w.tamil && w.tamil.custom ? "Change the family's word for this" : "Your family uses a different word?";
     fix.addEventListener("click", async () => {
       if (!isApprover) { alert(`Ask an approver to set the word your family uses for "${w.phrase}". It then shows for everyone.`); return; }
-      const enWord = prompt(`What does your family call someone's "${w.phrase}"? (English spelling, e.g. Periyappa)`, (w.tamil && w.tamil.en) || "");
-      if (enWord === null) return;
-      const taWord = prompt("And in Tamil script? (optional, e.g. பெரியப்பா)", (w.tamil && w.tamil.ta) || "");
-      if (taWord === null) return;
+      const word = prompt(`What Tamil word does your family use for someone's "${w.phrase}"? (in Tamil, e.g. பெரியப்பா)`, taWord(w));
+      if (word === null) return;
       const next = Object.assign({}, KINSHIP_OVERRIDES);
-      if (enWord.trim()) next[w.phrase] = { en: enWord.trim(), ta: taWord.trim() };
+      if (word.trim()) next[w.phrase] = { ta: word.trim() };
       else delete next[w.phrase];
       try {
         await commitWithLog([{ ref: doc(db, "meta", "kinship"), data: { terms: next } }],
-          activityEntry("edit", `Set the family word for "${w.phrase}" to ${enWord.trim() || "(default)"}`, [], {}));
+          activityEntry("edit", `Set the family word for "${w.phrase}" to ${word.trim() || "(default)"}`, [], {}));
         KINSHIP_OVERRIDES = next;
         clearRelCaches();
         openRelationPanel(a, b);
