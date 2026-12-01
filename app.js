@@ -360,7 +360,7 @@ const db = getFirestore(fbApp);
       if (me === id) relEl.textContent = "You";
       else {
         const w = relationWays(me, id)[0];
-        if (w) relEl.textContent = "Your " + (w.tamil && w.tamil.en ? w.tamil.en : w.english);
+        if (w) { relEl.textContent = "Your " + relCompact(w); relEl.title = relShort(w); }
       }
       if (relEl.textContent) div.appendChild(relEl);
     }
@@ -2024,6 +2024,65 @@ const db = getFirestore(fbApp);
 
   function capFirst(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
 
+  // Tamil words for each step of a relationship phrase: [nominative, genitive ("'s")].
+  const TA_STEP = {
+    "father": [T("Appa", "அப்பா"), T("Appavin", "அப்பாவின்")],
+    "mother": [T("Amma", "அம்மா"), T("Ammavin", "அம்மாவின்")],
+    "parent": [T("Petror", "பெற்றோர்"), T("Petrorin", "பெற்றோரின்")],
+    "son": [T("Magan", "மகன்"), T("Maganin", "மகனின்")],
+    "daughter": [T("Magal", "மகள்"), T("Magalin", "மகளின்")],
+    "child": [T("Pillai", "பிள்ளை"), T("Pillaiyin", "பிள்ளையின்")],
+    "husband": [T("Kanavar", "கணவர்"), T("Kanavarin", "கணவரின்")],
+    "wife": [T("Manaivi", "மனைவி"), T("Manaiviyin", "மனைவியின்")],
+    "spouse": [T("Thunaivar", "துணைவர்"), T("Thunaivarin", "துணைவரின்")],
+    "elder brother": [T("Annan", "அண்ணன்"), T("Annanin", "அண்ணனின்")],
+    "younger brother": [T("Thambi", "தம்பி"), T("Thambiyin", "தம்பியின்")],
+    "brother": [T("Sagodharan", "சகோதரன்"), T("Sagodharanin", "சகோதரனின்")],
+    "elder sister": [T("Akka", "அக்கா"), T("Akkavin", "அக்காவின்")],
+    "younger sister": [T("Thangai", "தங்கை"), T("Thangaiyin", "தங்கையின்")],
+    "sister": [T("Sagodhari", "சகோதரி"), T("Sagodhariyin", "சகோதரியின்")],
+    "sibling": [T("Udanpirappu", "உடன்பிறப்பு"), T("Udanpirappin", "உடன்பிறப்பின்")],
+  };
+  // Two steps that Tamil names with one word (father's elder brother = Periyappa, ...).
+  const TA_PAIR = [
+    [["father"], ["elder brother"], T("Periyappa", "பெரியப்பா"), T("Periyappavin", "பெரியப்பாவின்")],
+    [["father"], ["younger brother"], T("Chithappa", "சித்தப்பா"), T("Chithappavin", "சித்தப்பாவின்")],
+    [["father"], ["elder sister", "younger sister", "sister"], T("Athai", "அத்தை"), T("Athaiyin", "அத்தையின்")],
+    [["mother"], ["elder sister"], T("Periyamma", "பெரியம்மா"), T("Periyammavin", "பெரியம்மாவின்")],
+    [["mother"], ["younger sister"], T("Chithi", "சித்தி"), T("Chithiyin", "சித்தியின்")],
+    [["mother"], ["elder brother", "younger brother", "brother"], T("Mama", "மாமா"), T("Mamavin", "மாமாவின்")],
+    [["father", "mother"], ["father"], T("Thatha", "தாத்தா"), T("Thathavin", "தாத்தாவின்")],
+    [["father", "mother"], ["mother"], T("Paati", "பாட்டி"), T("Paatiyin", "பாட்டியின்")],
+    [["wife", "husband"], ["father"], T("Mamanar", "மாமனார்"), T("Mamanarin", "மாமனாரின்")],
+    [["wife", "husband"], ["mother"], T("Mamiyar", "மாமியார்"), T("Mamiyarin", "மாமியாரின்")],
+  ];
+
+  // Builds a Tamil description from the phrase, e.g. "wife's elder brother's
+  // daughter" -> Manaiviyin annan magal (மனைவியின் அண்ணன் மகள்).
+  function tamilDescriptive(phrase) {
+    const steps = String(phrase).replace(/half-/g, "").split("'s ");
+    const units = [];
+    for (let i = 0; i < steps.length; i++) {
+      const pair = i + 1 < steps.length && TA_PAIR.find(([x, y]) => x.includes(steps[i]) && y.includes(steps[i + 1]));
+      if (pair) { units.push({ nom: pair[2], gen: pair[3], key: "pair" }); i++; continue; }
+      const st = TA_STEP[steps[i]];
+      if (!st) return null;
+      units.push({ nom: st[0], gen: st[1], key: steps[i] });
+    }
+    const parts = units.map((u, i) => {
+      if (i === units.length - 1) return u.nom;
+      const kids = ["son", "daughter", "child"];
+      // "annan magal" reads more naturally than "annanin magal", but a child
+      // of a child keeps the 's: "magalin magan".
+      return kids.includes(units[i + 1].key) && !kids.includes(u.key) ? u.nom : u.gen;
+    });
+    return {
+      en: parts.map((p, i) => (i ? p.en.toLowerCase() : p.en)).join(" "),
+      ta: parts.map((p) => p.ta).join(" "),
+      descriptive: true,
+    };
+  }
+
   // All the ways b is related to a (from a's point of view), closest first.
   function relationWays(a, b) {
     relCaches();
@@ -2092,15 +2151,22 @@ const db = getFirestore(fbApp);
       spousesOf(a).forEach((s) => spousesOf(b).forEach((t) => {
         if (s === t || t === a) return;
         bloodWays(s, t).slice(0, 1).forEach((w) => {
+          let tamil = null;
+          if (w.up === 1 && w.down === 1 && gOf(a) === "f" && gOf(b) === "f") tamil = T("Ooragathi", "ஓரகத்தி");
+          if (w.up === 1 && w.down === 1 && gOf(a) === "m" && gOf(b) === "m") tamil = T("Sagalai", "சகலை");
           ways.push(Object.assign({}, w, { kind: "inlaw2", via: s, via2: t, steps: w.steps + 2,
             phrase: `${spouseWord(s)}'s ${w.phrase}'s ${spouseWord(b)}`,
-            english: `${spouseWord(s)}'s ${w.english}'s ${spouseWord(b)}`, tamil: null }));
+            english: `${spouseWord(s)}'s ${w.english}'s ${spouseWord(b)}`, tamil }));
         });
       }));
     }
     ways.sort((p, q) => p.steps - q.steps);
     ways = ways.slice(0, 3);
     ways.forEach((w) => {
+      if (!w.tamil || !w.tamil.en) {
+        const d = tamilDescriptive(w.phrase);
+        if (d) w.tamil = Object.assign(d, w.tamil && w.tamil.desc ? { desc: w.tamil.desc } : {});
+      }
       const o = KINSHIP_OVERRIDES[w.phrase];
       if (o) w.tamil = Object.assign({}, w.tamil || {}, { en: o.en || (w.tamil && w.tamil.en) || "", ta: o.ta || "", custom: true });
     });
@@ -2108,11 +2174,16 @@ const db = getFirestore(fbApp);
     return ways;
   }
 
-  // Short label like "Periyappa · பெரியப்பா" or "1st cousin".
+  // Full label: "Periyappa · பெரியப்பா · uncle".
   function relShort(w) {
     if (!w) return "";
-    if (w.tamil && w.tamil.en) return w.tamil.ta ? `${w.tamil.en} · ${w.tamil.ta}` : w.tamil.en;
+    if (w.tamil && w.tamil.en) return [w.tamil.en, w.tamil.ta, w.english].filter(Boolean).join(" · ");
     return w.english;
+  }
+  // Compact label for small spaces: "Periyappa (uncle)".
+  function relCompact(w) {
+    if (!w) return "";
+    return w.tamil && w.tamil.en ? `${w.tamil.en} (${w.english})` : w.english;
   }
 
   function knownMeId() {
@@ -2151,7 +2222,7 @@ const db = getFirestore(fbApp);
     card.className = "rel-way";
     const head = document.createElement("div");
     head.className = "rel-way-head";
-    head.textContent = w.tamil && w.tamil.en ? relShort(w) : capFirst(w.english);
+    head.textContent = w.tamil && w.tamil.en ? `${w.tamil.en}${w.tamil.ta ? " · " + w.tamil.ta : ""}` : capFirst(w.english);
     card.appendChild(head);
     if (w.tamil && w.tamil.desc) {
       const d = document.createElement("div");
@@ -2240,7 +2311,7 @@ const db = getFirestore(fbApp);
       return;
     }
     const first = ways[0];
-    const term = first.tamil && first.tamil.en ? first.tamil.en : first.english;
+    const term = relCompact(first);
     h.textContent = a === me ? `${shortName(pb)} is your ${term}` : `${shortName(pb)} is ${shortName(pa)}'s ${term}`;
     container.appendChild(h);
     if (ways.length > 1) {
@@ -2770,7 +2841,7 @@ const db = getFirestore(fbApp);
     const w = me && me !== g.id ? relationWays(me, g.id)[0] : null;
     const rel = document.createElement("span");
     rel.className = "qf-rel";
-    rel.textContent = [me === g.id ? "you" : w ? "your " + (w.tamil && w.tamil.en ? w.tamil.en : w.english) : "",
+    rel.textContent = [me === g.id ? "you" : w ? "your " + relCompact(w) : "",
       g.partial ? "only " + yearOf(p.birthDate) : ""].filter(Boolean).join(" · ");
     head.appendChild(rel);
     row.appendChild(head);
