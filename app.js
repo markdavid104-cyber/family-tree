@@ -5,7 +5,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js";
 import {
   getFirestore, collection, doc, getDoc, getDocs, setDoc, deleteDoc, onSnapshot,
-  serverTimestamp,
+  serverTimestamp, writeBatch, query, orderBy, limit, where, Timestamp,
 } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -559,7 +559,7 @@ const db = getFirestore(fbApp);
         const c = s.data();
         const links = [];
         if (c.phone) links.push(["📞 " + c.phone, "tel:" + c.phone.replace(/[^\d+]/g, "")]);
-        if (c.phone) links.push(["WhatsApp", "https://wa.me/" + c.phone.replace(/[^\d]/g, "")]);
+        if (c.phone) links.push(["WhatsApp", "https://wa.me/" + waNumber(c.phone)]);
         if (c.email) links.push(["✉️ " + c.email, "mailto:" + c.email]);
         links.forEach(([text, href]) => {
           const a = document.createElement("a");
@@ -1070,7 +1070,7 @@ const db = getFirestore(fbApp);
     Object.values(buckets).forEach((bucket) => {
       const icon = L.divIcon({
         className: "",
-        html: `<div class="map-pin-marker">${bucket.people.length > 1 ? `<span class="mp-count">${bucket.people.length}</span>` : ""}</div>`,
+        html: `<div class="map-pin-marker"><span class="mp-count">${bucket.people.length}</span></div>`,
         iconSize: [26, 26],
         iconAnchor: [13, 31],
         popupAnchor: [0, -31],
@@ -1312,15 +1312,24 @@ const db = getFirestore(fbApp);
       const day = parseInt(dayStr, 10);
       let next = new Date(today.getFullYear(), month, day);
       if (next < today) next = new Date(today.getFullYear() + 1, month, day);
-      return Math.round((next - today) / 86400000);
+      return { daysUntil: Math.round((next - today) / 86400000), year: next.getFullYear() };
+    }
+
+    function withYears(item, startYear, occurrenceYear) {
+      const y = parseInt(startYear, 10);
+      if (y) {
+        item.years = occurrenceYear - y;
+        item.milestone = isMilestone(item.type, item.years);
+      }
+      return item;
     }
 
     Object.values(PEOPLE).forEach((p) => {
       if (p.deceased) return;
       const parts = parseDateParts(p.birthDate);
-      const daysUntil = nextOccurrence(parts.m, parts.day);
-      if (daysUntil === null) return;
-      items.push({ type: "birthday", personId: p.id, label: `${fullName(p)}'s birthday`, daysUntil });
+      const next = nextOccurrence(parts.m, parts.day);
+      if (!next) return;
+      items.push(withYears({ type: "birthday", personId: p.id, label: `${fullName(p)}'s birthday`, daysUntil: next.daysUntil }, parts.y, next.year));
     });
 
     Object.values(PEOPLE).forEach((p) => {
@@ -1330,14 +1339,47 @@ const db = getFirestore(fbApp);
         const other = PEOPLE[sp.id];
         if (other && other.deceased) return;
         const parts = parseDateParts(sp.marriageDate);
-        const daysUntil = nextOccurrence(parts.m, parts.day);
-        if (daysUntil === null) return;
-        items.push({ type: "anniversary", personId: p.id, label: `${shortName(p)} & ${other ? shortName(other) : "Unknown"}'s anniversary`, daysUntil });
+        const next = nextOccurrence(parts.m, parts.day);
+        if (!next) return;
+        const coupleNames = `${shortName(p)} & ${other ? shortName(other) : "Unknown"}`;
+        items.push(withYears({ type: "anniversary", personId: p.id, coupleNames, label: `${coupleNames}'s anniversary`, daysUntil: next.daysUntil }, parts.y, next.year));
       });
     });
 
     items.sort((a, b) => a.daysUntil - b.daysUntil);
     return items.filter((i) => i.daysUntil <= withinDays);
+  }
+
+  function whenText(item, showDate) {
+    if (item.daysUntil === 0) return "Today";
+    if (item.daysUntil === 1) return "Tomorrow";
+    if (!showDate) return `in ${item.daysUntil}d`;
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() + item.daysUntil);
+    return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+  }
+
+  function upcomingRow(item, opts) {
+    const row = document.createElement("div");
+    row.className = "upcoming-row" + (item.daysUntil === 0 ? " today" : "") + (item.milestone ? " milestone" : "");
+    const label = document.createElement("span");
+    label.className = "upcoming-label";
+    label.textContent = (item.milestone ? "🎉 " : "") + item.label;
+    if (item.years) {
+      const yrs = document.createElement("span");
+      yrs.className = "upcoming-years";
+      yrs.textContent = item.type === "birthday" ? ` · turns ${item.years}` : ` · ${ordinal(item.years)}`;
+      label.appendChild(yrs);
+    }
+    const days = document.createElement("span");
+    days.className = "upcoming-days";
+    days.textContent = whenText(item, opts && opts.showDate);
+    row.appendChild(label);
+    if (item.daysUntil <= 1) row.appendChild(wishButton(item));
+    row.appendChild(days);
+    row.addEventListener("click", () => openModal(item.personId));
+    return row;
   }
 
   function renderDashboard() {
@@ -1420,18 +1462,7 @@ const db = getFirestore(fbApp);
         list.appendChild(empty);
         return list;
       }
-      items.forEach((item) => {
-        const row = document.createElement("div");
-        row.className = "upcoming-row" + (item.daysUntil === 0 ? " today" : "");
-        const label = document.createElement("span");
-        label.textContent = item.label;
-        const days = document.createElement("span");
-        days.className = "upcoming-days";
-        days.textContent = item.daysUntil === 0 ? "Today" : item.daysUntil === 1 ? "Tomorrow" : `in ${item.daysUntil}d`;
-        row.appendChild(label); row.appendChild(days);
-        row.addEventListener("click", () => openModal(item.personId));
-        list.appendChild(row);
-      });
+      items.forEach((item) => list.appendChild(upcomingRow(item, { showDate: false })));
       return list;
     }
 
@@ -1455,7 +1486,24 @@ const db = getFirestore(fbApp);
 
     upcomingWrap.appendChild(bWrap);
     upcomingWrap.appendChild(aWrap);
+    const calBar = document.createElement("div");
+    calBar.className = "upcoming-cal-bar";
+    const calBtn = document.createElement("button");
+    calBtn.type = "button";
+    calBtn.className = "ghost-btn";
+    calBtn.textContent = "📅 Add birthdays & anniversaries to my calendar";
+    calBtn.addEventListener("click", openCalendarPanel);
+    calBar.appendChild(calBtn);
+    upcomingWrap.appendChild(calBar);
     section("Coming up (next 60 days)", upcomingWrap);
+
+    const bigOnes = computeUpcoming(366).filter((i) => i.milestone);
+    if (bigOnes.length) {
+      const msList = document.createElement("div");
+      msList.className = "upcoming-list";
+      bigOnes.slice(0, 12).forEach((item) => msList.appendChild(upcomingRow(item, { showDate: true })));
+      section("🎉 Milestones in the next 12 months", msList);
+    }
 
     function nameFreqList(pairs) {
       const wrap = document.createElement("div");
@@ -1552,6 +1600,481 @@ const db = getFirestore(fbApp);
     if (!e.target.closest(".search-wrap")) searchResults.classList.add("hidden");
   });
 
+  // ---------------- Activity view ----------------
+
+  const ACTIVITY_ICONS = { edit: "✏️", suggest: "📝", approve: "✅", reject: "✖️", access: "👥" };
+  const PAST_TENSE = { Add: "Added", Edit: "Edited", Delete: "Deleted", Change: "Changed", Unlink: "Unlinked", Import: "Imported" };
+  let activityEntries = null;
+
+  function pastTense(summary) {
+    return String(summary || "").replace(/^(\w+)/, (w) => PAST_TENSE[w] || w);
+  }
+  function lowerFirst(s) { return s ? s.charAt(0).toLowerCase() + s.slice(1) : s; }
+  function activityWho(e) { return e.byName || (e.by || "Someone").split("@")[0]; }
+
+  function activityText(e) {
+    switch (e.type) {
+      case "suggest": return `suggested: ${lowerFirst(e.summary)}`;
+      case "approve": return `approved ${e.forName || "a"}'s suggestion: ${lowerFirst(e.summary)}`;
+      case "reject": return `declined ${e.forName || "a"}'s suggestion: ${lowerFirst(e.summary)}`;
+      case "edit": return lowerFirst(pastTense(e.summary));
+      default: return lowerFirst(e.summary);
+    }
+  }
+
+  function dayLabel(d) {
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const that = new Date(d); that.setHours(0, 0, 0, 0);
+    const diff = Math.round((today - that) / 86400000);
+    if (diff === 0) return "Today";
+    if (diff === 1) return "Yesterday";
+    const wd = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()];
+    return `${wd} ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+  }
+
+  async function renderActivity(refetch) {
+    const list = document.getElementById("activity-list");
+    if (!activityEntries || refetch) {
+      list.innerHTML = '<div class="empty-note">Loading…</div>';
+      try {
+        const snap = await getDocs(query(collection(db, "activity"), orderBy("at", "desc"), limit(300)));
+        activityEntries = [];
+        snap.forEach((d) => activityEntries.push({ id: d.id, ...d.data() }));
+      } catch (e) {
+        list.innerHTML = "";
+        const note = document.createElement("div");
+        note.className = "empty-note";
+        note.textContent = e.code === "permission-denied"
+          ? "The activity log isn't switched on yet: the database rules need to be updated in Firebase."
+          : "Could not load activity: " + e.message;
+        list.appendChild(note);
+        return;
+      }
+    }
+    if (state.view !== "activity") return;
+
+    const type = document.getElementById("activity-filter").value;
+    const q = document.getElementById("activity-search").value.trim().toLowerCase();
+    const shown = activityEntries.filter((e) => {
+      if (type === "changes" && !(e.type === "edit" || e.type === "approve")) return false;
+      if (type === "suggestions" && !["suggest", "approve", "reject"].includes(e.type)) return false;
+      if (type === "access" && e.type !== "access") return false;
+      if (q) {
+        const hay = [e.summary, activityWho(e), e.forName, ...(e.personIds || []).map((id) => PEOPLE[id] ? fullName(PEOPLE[id]) : "")].join(" ").toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    list.innerHTML = "";
+    const count = document.getElementById("activity-count");
+    count.textContent = activityEntries.length >= 300 ? `Latest ${shown.length} entries` : `${shown.length} ${shown.length === 1 ? "entry" : "entries"}`;
+    if (!shown.length) {
+      list.innerHTML = `<div class="empty-note">${activityEntries.length ? "Nothing matches." : "No activity yet. Changes made from now on will appear here."}</div>`;
+      return;
+    }
+
+    let lastDay = "";
+    shown.forEach((e) => {
+      const when = e.at && e.at.toDate ? e.at.toDate() : new Date();
+      const day = dayLabel(when);
+      if (day !== lastDay) {
+        const h = document.createElement("div");
+        h.className = "activity-day";
+        h.textContent = day;
+        list.appendChild(h);
+        lastDay = day;
+      }
+      const row = document.createElement("div");
+      row.className = "activity-row type-" + e.type;
+      const icon = document.createElement("span");
+      icon.className = "activity-icon";
+      icon.textContent = ACTIVITY_ICONS[e.type] || "•";
+      const main = document.createElement("div");
+      main.className = "activity-main";
+      const text = document.createElement("div");
+      text.className = "activity-text";
+      const who = document.createElement("strong");
+      who.textContent = activityWho(e);
+      text.appendChild(who);
+      text.appendChild(document.createTextNode(" " + activityText(e)));
+      main.appendChild(text);
+
+      const people = (e.personIds || []).filter((id) => PEOPLE[id]).slice(0, 8);
+      if (people.length) {
+        const chips = document.createElement("div");
+        chips.className = "modal-chip-list activity-chips";
+        people.forEach((id) => {
+          const chip = document.createElement("span");
+          chip.className = "modal-chip";
+          chip.textContent = fullName(PEOPLE[id]);
+          chip.addEventListener("click", () => openModal(id));
+          chips.appendChild(chip);
+        });
+        if ((e.personIds || []).length > people.length) {
+          const more = document.createElement("span");
+          more.className = "activity-more";
+          more.textContent = `+${e.personIds.length - people.length} more`;
+          chips.appendChild(more);
+        }
+        main.appendChild(chips);
+      }
+
+      const time = document.createElement("span");
+      time.className = "activity-time";
+      time.textContent = when.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      row.appendChild(icon);
+      row.appendChild(main);
+      row.appendChild(time);
+      list.appendChild(row);
+    });
+  }
+
+  document.getElementById("activity-filter").addEventListener("change", () => renderActivity());
+  document.getElementById("activity-search").addEventListener("input", () => renderActivity());
+  document.getElementById("btn-activity-refresh").addEventListener("click", () => renderActivity(true));
+
+  // ---------------- What's new banner ----------------
+  // Shows what other people changed since this device last opened the app
+  // (or in the past week on a first visit), plus today's celebrations.
+
+  const SEEN_KEY = "familyTreeActivitySeen";
+
+  async function showWhatsNew() {
+    const banner = document.getElementById("whats-new");
+    let lastSeen = 0;
+    try { lastSeen = parseInt(localStorage.getItem(SEEN_KEY), 10) || 0; } catch (e) {}
+    const since = lastSeen || Date.now() - 7 * 86400000;
+
+    const totals = { added: 0, removed: 0, edited: 0, photos: 0 };
+    let changeCount = 0;
+    try {
+      const snap = await getDocs(query(collection(db, "activity"),
+        where("at", ">", Timestamp.fromMillis(since)), orderBy("at", "desc"), limit(200)));
+      snap.forEach((d) => {
+        const e = d.data();
+        if (e.by === currentUserEmail || !(e.type === "edit" || e.type === "approve")) return;
+        changeCount += 1;
+        Object.keys(totals).forEach((k) => { totals[k] += (e.stats && e.stats[k]) || 0; });
+      });
+      try { localStorage.setItem(SEEN_KEY, String(Date.now())); } catch (e) {}
+    } catch (e) { /* activity log not switched on yet */ }
+
+    const todays = computeUpcoming(0);
+    if (!changeCount && !todays.length) return;
+
+    banner.innerHTML = "";
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "whats-new-close";
+    close.title = "Dismiss";
+    close.textContent = "✕";
+    close.addEventListener("click", () => {
+      banner.classList.add("hidden");
+      if (state.view === "tree") fitTreeHeight();
+    });
+    banner.appendChild(close);
+
+    if (changeCount) {
+      const line = document.createElement("div");
+      line.className = "whats-new-line";
+      const parts = [];
+      if (totals.added) parts.push(`${totals.added} ${totals.added === 1 ? "person" : "people"} added`);
+      if (totals.photos) parts.push(`${totals.photos} new photo${totals.photos === 1 ? "" : "s"}`);
+      const edited = Math.max(0, totals.edited - totals.photos);
+      if (edited) parts.push(`${edited} profile${edited === 1 ? "" : "s"} updated`);
+      if (totals.removed) parts.push(`${totals.removed} removed`);
+      if (!parts.length) parts.push(`${changeCount} change${changeCount === 1 ? "" : "s"}`);
+      const strong = document.createElement("strong");
+      strong.textContent = lastSeen ? "🆕 Since your last visit: " : "🆕 This week: ";
+      line.appendChild(strong);
+      line.appendChild(document.createTextNode(parts.join(" · ") + " "));
+      const see = document.createElement("button");
+      see.type = "button";
+      see.className = "whats-new-link";
+      see.textContent = "See activity →";
+      see.addEventListener("click", () => setView("activity"));
+      line.appendChild(see);
+      banner.appendChild(line);
+    }
+
+    todays.forEach((item) => {
+      const line = document.createElement("div");
+      line.className = "whats-new-line whats-new-today" + (item.milestone ? " milestone" : "");
+      const label = document.createElement("span");
+      label.className = "whats-new-label";
+      const yrs = item.years ? (item.type === "birthday" ? ` (turns ${item.years})` : ` (${ordinal(item.years)})`) : "";
+      label.textContent = `${item.milestone ? "🎉" : item.type === "birthday" ? "🎂" : "💍"} Today: ${item.label}${yrs}`;
+      label.addEventListener("click", () => openModal(item.personId));
+      line.appendChild(label);
+      line.appendChild(wishButton(item));
+      banner.appendChild(line);
+    });
+
+    banner.classList.remove("hidden");
+    if (state.view === "tree") fitTreeHeight();
+  }
+
+  // ---------------- Calendar file (.ics) ----------------
+  // A one-time download of yearly repeating events that the phone's own
+  // calendar then reminds about. Milestone years are cut out of the repeating
+  // event and added as their own highlighted event.
+
+  // Blood relatives within maxSteps parent/child steps of startId, plus spouses.
+  function relativesWithin(startId, maxSteps) {
+    const dist = new Map([[startId, 0]]);
+    const queue = [startId];
+    while (queue.length) {
+      const id = queue.shift();
+      const p = PEOPLE[id];
+      if (!p || dist.get(id) >= maxSteps) continue;
+      [p.motherId, p.fatherId, ...(p.childrenIds || [])].forEach((nid) => {
+        if (nid && PEOPLE[nid] && !dist.has(nid)) { dist.set(nid, dist.get(id) + 1); queue.push(nid); }
+      });
+    }
+    const result = new Set(dist.keys());
+    Array.from(dist.keys()).forEach((id) => (PEOPLE[id].partners || []).forEach((sp) => { if (PEOPLE[sp.id]) result.add(sp.id); }));
+    return result;
+  }
+
+  // Each dated item: { kind, uid, title, milestoneTitle(years), month, day, startYear, description }
+  function calendarItems(ids, wantBirthdays, wantAnniversaries) {
+    const items = [];
+    if (wantBirthdays) {
+      ids.forEach((id) => {
+        const p = PEOPLE[id];
+        if (!p || p.deceased) return;
+        const parts = parseDateParts(p.birthDate);
+        if (!parts.m || !parts.day) return;
+        items.push({
+          kind: "birthday", uid: `bday-${id}`,
+          title: `🎂 ${fullName(p)}'s birthday`,
+          milestoneTitle: (n) => `🎉 ${fullName(p)} turns ${n}`,
+          month: +parts.m, day: +parts.day, startYear: +parts.y || 0,
+          description: parts.y ? `Born ${formatDate(p.birthDate)}` : "",
+        });
+      });
+    }
+    if (wantAnniversaries) {
+      const seen = new Set();
+      ids.forEach((id) => {
+        const p = PEOPLE[id];
+        if (!p || p.deceased) return;
+        (p.partners || []).forEach((sp) => {
+          const other = PEOPLE[sp.id];
+          if (!sp.marriageDate || (other && other.deceased)) return;
+          const key = [id, sp.id].sort().join("-");
+          if (seen.has(key)) return;
+          seen.add(key);
+          const parts = parseDateParts(sp.marriageDate);
+          if (!parts.m || !parts.day) return;
+          const names = `${shortName(p)} & ${other ? shortName(other) : "Unknown"}`;
+          items.push({
+            kind: "anniversary", uid: `anniv-${key}`,
+            title: `💍 ${names}'s anniversary`,
+            milestoneTitle: (n) => `🎉 ${names}'s ${ordinal(n)} anniversary`,
+            month: +parts.m, day: +parts.day, startYear: +parts.y || 0,
+            description: parts.y ? `Married ${formatDate(sp.marriageDate)}` : "",
+          });
+        });
+      });
+    }
+    return items;
+  }
+
+  const icsEncoder = new TextEncoder();
+  function icsFold(line) {
+    const out = [];
+    let cur = "", bytes = 0;
+    for (const ch of line) {
+      const b = icsEncoder.encode(ch).length;
+      if (bytes + b > 73) { out.push(cur); cur = " " + ch; bytes = 1 + b; }
+      else { cur += ch; bytes += b; }
+    }
+    out.push(cur);
+    return out.join("\r\n");
+  }
+  function icsText(s) {
+    return String(s).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+  }
+  function icsDate(y, m, d) {
+    return `${y}${String(m).padStart(2, "0")}${String(d).padStart(2, "0")}`;
+  }
+  // 29 Feb falls back to 28 Feb in non-leap years.
+  function dayInYear(y, m, d) {
+    const last = new Date(y, m, 0).getDate();
+    return Math.min(d, last);
+  }
+
+  function buildIcs(items, alarm) {
+    const now = new Date();
+    const stamp = now.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+    const thisYear = now.getFullYear();
+    const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//My Family Tree//Dates//EN", "CALSCALE:GREGORIAN",
+      "METHOD:PUBLISH", "X-WR-CALNAME:Family birthdays & anniversaries"];
+    const alarms = [];
+    if (alarm === "day" || alarm === "both") alarms.push("PT9H");
+    if (alarm === "before" || alarm === "both") alarms.push("-PT15H");
+
+    function event(uid, title, dateStr, description, rrule, exdates) {
+      lines.push("BEGIN:VEVENT", `UID:${uid}@my-family-tree`, `DTSTAMP:${stamp}`,
+        `DTSTART;VALUE=DATE:${dateStr}`, `SUMMARY:${icsText(title)}`, "TRANSP:TRANSPARENT");
+      if (rrule) lines.push(`RRULE:${rrule}`);
+      (exdates || []).forEach((x) => lines.push(`EXDATE;VALUE=DATE:${x}`));
+      if (description) lines.push(`DESCRIPTION:${icsText(description)}`);
+      alarms.forEach((t) => lines.push("BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${icsText(title)}`, `TRIGGER:${t}`, "END:VALARM"));
+      lines.push("END:VEVENT");
+    }
+
+    items.forEach((it) => {
+      const leapDay = it.month === 2 && it.day === 29;
+      const rrule = leapDay ? "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1" : "FREQ=YEARLY";
+      const start = icsDate(thisYear, it.month, dayInYear(thisYear, it.month, it.day));
+      const exdates = [];
+      const specials = [];
+      if (it.startYear) {
+        for (let y = thisYear; y < thisYear + 15; y++) {
+          const n = y - it.startYear;
+          if (isMilestone(it.kind, n)) {
+            const ds = icsDate(y, it.month, dayInYear(y, it.month, it.day));
+            exdates.push(ds);
+            specials.push({ y, n, ds });
+          }
+        }
+      }
+      event(it.uid, it.title, start, it.description, rrule, exdates);
+      specials.forEach((s) => event(`${it.uid}-${s.y}`, it.milestoneTitle(s.n), s.ds, `Milestone! ${it.description}`.trim(), null, null));
+    });
+    lines.push("END:VCALENDAR");
+    return lines.map(icsFold).join("\r\n") + "\r\n";
+  }
+
+  function openCalendarPanel() {
+    showImportPanel((body) => {
+      const h = document.createElement("div");
+      h.className = "modal-title";
+      h.textContent = "📅 Add to my calendar";
+      body.appendChild(h);
+
+      const intro = document.createElement("div");
+      intro.className = "edit-note";
+      intro.textContent = "Downloads a calendar file with every birthday and anniversary as a yearly event. Your phone's calendar then reminds you, even when this app is closed. Big milestones (like a 60th birthday or 25th anniversary) appear as their own 🎉 events.";
+      body.appendChild(intro);
+
+      const me = PEOPLE[getMeId()];
+      const form = document.createElement("div");
+      form.className = "cal-form";
+
+      function radioGroup(name, title, options) {
+        const wrap = document.createElement("fieldset");
+        wrap.className = "cal-group";
+        const lg = document.createElement("legend");
+        lg.textContent = title;
+        wrap.appendChild(lg);
+        options.forEach(([value, text, checked]) => {
+          const lab = document.createElement("label");
+          lab.className = "cal-option";
+          const r = document.createElement("input");
+          r.type = "radio"; r.name = name; r.value = value; r.checked = !!checked;
+          const span = document.createElement("span");
+          span.textContent = text;
+          lab.appendChild(r); lab.appendChild(span);
+          wrap.appendChild(lab);
+        });
+        return wrap;
+      }
+
+      const meName = me ? fullName(me) : "you";
+      form.appendChild(radioGroup("cal-scope", "Whose dates?", [
+        ["close", `Close family of ${meName} — parents, children, siblings, grandparents, grandchildren and their spouses`, true],
+        ["extended", `Extended family of ${meName} — also aunts, uncles, cousins, nieces and nephews`],
+        ["all", "Everyone in the tree"],
+      ]));
+      const meNote = document.createElement("div");
+      meNote.className = "cal-hint";
+      meNote.textContent = `Not ${meName}? Search your name at the top and tap "Set as me" first.`;
+      form.appendChild(meNote);
+
+      const kinds = document.createElement("fieldset");
+      kinds.className = "cal-group";
+      const kl = document.createElement("legend");
+      kl.textContent = "Include";
+      kinds.appendChild(kl);
+      const kindBoxes = {};
+      [["birthdays", "🎂 Birthdays"], ["anniversaries", "💍 Wedding anniversaries"]].forEach(([k, text]) => {
+        const lab = document.createElement("label");
+        lab.className = "cal-option";
+        const c = document.createElement("input");
+        c.type = "checkbox"; c.checked = true;
+        kindBoxes[k] = c;
+        const span = document.createElement("span");
+        span.textContent = text;
+        lab.appendChild(c); lab.appendChild(span);
+        kinds.appendChild(lab);
+      });
+      form.appendChild(kinds);
+
+      form.appendChild(radioGroup("cal-alarm", "Remind me", [
+        ["day", "On the day, at 9 am", true],
+        ["before", "The day before, at 9 am"],
+        ["both", "Both"],
+      ]));
+      body.appendChild(form);
+
+      const count = document.createElement("div");
+      count.className = "cal-count";
+      body.appendChild(count);
+
+      function currentItems() {
+        const scope = form.querySelector('input[name="cal-scope"]:checked').value;
+        const ids = scope === "all" ? new Set(Object.keys(PEOPLE)) : relativesWithin(getMeId(), scope === "close" ? 2 : 4);
+        return calendarItems(ids, kindBoxes.birthdays.checked, kindBoxes.anniversaries.checked);
+      }
+      function updateCount() {
+        const items = currentItems();
+        const b = items.filter((i) => i.kind === "birthday").length;
+        const a = items.length - b;
+        count.textContent = `${b} birthday${b === 1 ? "" : "s"} and ${a} anniversar${a === 1 ? "y" : "ies"} will be added.`;
+        dl.disabled = !items.length;
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "edit-actions";
+      const dl = document.createElement("button");
+      dl.type = "button";
+      dl.className = "edit-btn-primary";
+      dl.textContent = "Download calendar file";
+      dl.addEventListener("click", () => {
+        const alarm = form.querySelector('input[name="cal-alarm"]:checked').value;
+        const ics = buildIcs(currentItems(), alarm);
+        const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "family-birthdays-and-anniversaries.ics";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+        how.classList.remove("hidden");
+      });
+      actions.appendChild(dl);
+      body.appendChild(actions);
+
+      const how = document.createElement("div");
+      how.className = "edit-note hidden";
+      how.innerHTML =
+        "<strong>Next, open the downloaded file:</strong><br>" +
+        "• <strong>iPhone:</strong> tap the file, then <em>Add All</em>.<br>" +
+        "• <strong>Android:</strong> open it with Google Calendar, or on a computer go to calendar.google.com → Settings → Import &amp; export.<br>" +
+        "• <strong>Computer:</strong> double-click it (Outlook / Apple Calendar), or import it in Google Calendar as above.<br>" +
+        "Google Calendar uses its own default reminder for imported events. New people aren't added automatically, so download again now and then.";
+      body.appendChild(how);
+
+      form.addEventListener("change", updateCount);
+      updateCount();
+    });
+  }
+
   // ---------------- View switching ----------------
 
   document.querySelectorAll(".tab-btn").forEach((btn) => {
@@ -1569,6 +2092,7 @@ const db = getFirestore(fbApp);
 
   function setView(view) {
     state.view = view;
+    if (view === "activity") activityEntries = null; // fetch fresh each time the page is opened
     activateViewUI(view);
     syncHash();
     render();
@@ -1583,6 +2107,7 @@ const db = getFirestore(fbApp);
     else if (state.view === "timeline") renderTimeline();
     else if (state.view === "dashboard") renderDashboard();
     else if (state.view === "pending") renderPending();
+    else if (state.view === "activity") renderActivity();
   }
 
   function showDataError(message) {
@@ -1726,7 +2251,12 @@ const db = getFirestore(fbApp);
     const data = {};
     snap.forEach((d) => { data[d.id] = d.data(); });
     PEOPLE = data;
+    SAVED_IDS = new Set(Object.keys(data));
   }
+
+  // IDs that exist in the database (as opposed to people only added locally),
+  // used to tell "added" from "edited" in the activity log.
+  let SAVED_IDS = new Set();
 
   // Photos, thumbnails and contact details live in their own collections so
   // they can have their own read rules and aren't downloaded with every person.
@@ -1753,6 +2283,156 @@ const db = getFirestore(fbApp);
       });
     });
     return writes;
+  }
+
+  // Same as writeExtras, but as batch operations ({ ref, data }; data null = delete).
+  function extrasOps(e) {
+    const ops = [];
+    EXTRA_COLLECTIONS.forEach((col) => {
+      Object.entries(e[col] || {}).forEach(([id, val]) => ops.push({ ref: doc(db, col, id), data: val }));
+    });
+    return ops;
+  }
+
+  // ---------------- Activity log ----------------
+  // Every change is written in the same atomic batch as its log entry, so a
+  // change made through the app can't land without being recorded. The
+  // database rules make entries add-only: nobody can edit or delete them, and
+  // each entry must carry the signed-in person's own email and the server's
+  // clock time.
+
+  let activityRulesLive = true; // false if the database rules haven't been updated yet
+
+  function changeStats(peopleActions, extras) {
+    const stats = { added: 0, removed: 0, edited: 0, photos: 0 };
+    peopleActions.forEach((action, id) => {
+      if (action === "delete") stats.removed += 1;
+      else if (SAVED_IDS.has(id)) stats.edited += 1;
+      else stats.added += 1;
+    });
+    Object.values((extras && extras.thumbs) || {}).forEach((v) => { if (v) stats.photos += 1; });
+    return stats;
+  }
+
+  function extrasSummaryNote(extras) {
+    const notes = [];
+    const thumbs = Object.values((extras && extras.thumbs) || {});
+    if (thumbs.some((v) => v)) notes.push("new photo");
+    else if (thumbs.length) notes.push("photo removed");
+    if (Object.keys((extras && extras.contacts) || {}).length) notes.push("contact details updated");
+    return notes.length ? ` (${notes.join(", ")})` : "";
+  }
+
+  function activityEntry(type, summary, personIds, stats, extra) {
+    const u = auth.currentUser;
+    return Object.assign({
+      type,
+      summary: String(summary || "").slice(0, 300),
+      personIds: (personIds || []).slice(0, 50),
+      by: currentUserEmail,
+      byName: ((u && u.displayName) || "").slice(0, 100),
+      at: serverTimestamp(),
+      stats: stats || {},
+    }, extra || {});
+  }
+
+  // Commits ops ([{ ref, data, merge? }], data null = delete) together with one
+  // activity entry. Batches hold up to 500 writes, so very large imports are
+  // split and the log entry rides in the final chunk.
+  async function commitWithLog(ops, entry) {
+    async function run(withLog) {
+      const chunks = [];
+      for (let i = 0; i < ops.length; i += 450) chunks.push(ops.slice(i, i + 450));
+      if (!chunks.length) chunks.push([]);
+      for (let c = 0; c < chunks.length; c++) {
+        const batch = writeBatch(db);
+        chunks[c].forEach((op) => {
+          if (op.data === null) batch.delete(op.ref);
+          else if (op.merge) batch.set(op.ref, op.data, { merge: true });
+          else batch.set(op.ref, op.data);
+        });
+        if (withLog && c === chunks.length - 1) batch.set(doc(collection(db, "activity")), entry);
+        await batch.commit();
+      }
+    }
+    if (entry && activityRulesLive) {
+      try { await run(true); return; } catch (e) {
+        if (e.code !== "permission-denied") throw e;
+        // Either the change itself isn't allowed (the retry below fails too and
+        // reports it), or the activity rules haven't been published yet.
+        activityRulesLive = false;
+        console.warn("Activity log not enabled in the database rules yet; saving without a log entry.");
+      }
+    }
+    await run(false);
+  }
+
+  // ---------------- Wishes & milestones ----------------
+
+  const BIRTHDAY_MILESTONES = new Set([1, 18, 21, 25, 75]);
+  const ANNIVERSARY_MILESTONES = new Set([1, 5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 75]);
+
+  function isMilestone(type, years) {
+    if (!years || years < 1) return false;
+    if (type === "birthday") return BIRTHDAY_MILESTONES.has(years) || (years >= 30 && years % 10 === 0);
+    return ANNIVERSARY_MILESTONES.has(years);
+  }
+
+  function ordinal(n) {
+    const s = ["th", "st", "nd", "rd"], v = n % 100;
+    return n + (s[(v - 20) % 10] || s[v] || s[0]);
+  }
+
+  // WhatsApp needs the full international number. A plain 10-digit number is
+  // assumed to be Indian (+91); numbers from other countries should be saved
+  // with their + country code.
+  function waNumber(phone) {
+    if (!phone) return "";
+    const trimmed = String(phone).trim();
+    let digits = trimmed.replace(/[^\d]/g, "");
+    if (trimmed.startsWith("00")) digits = digits.slice(2);
+    else if (!trimmed.startsWith("+") && digits.length === 11 && digits.startsWith("0")) digits = "91" + digits.slice(1);
+    else if (!trimmed.startsWith("+") && digits.length === 10) digits = "91" + digits;
+    return digits;
+  }
+
+  function wishMessage(item) {
+    const p = PEOPLE[item.personId];
+    if (item.type === "birthday") {
+      const first = p ? shortName(p) : "";
+      return item.milestone
+        ? `Happy ${ordinal(item.years)} birthday, ${first}! 🎉🎂`
+        : `Happy birthday, ${first}! 🎂`;
+    }
+    return item.milestone
+      ? `Happy ${ordinal(item.years)} anniversary, ${item.coupleNames}! 🎉💍`
+      : `Happy anniversary, ${item.coupleNames}! 💍`;
+  }
+
+  // Opens WhatsApp with the wish already typed. Approvers can read saved phone
+  // numbers, so for them it opens the person's own chat; everyone else picks
+  // the chat in WhatsApp.
+  function wishButton(item) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "wish-btn";
+    btn.textContent = "💬 Wish";
+    btn.title = "Send a wish on WhatsApp";
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const text = encodeURIComponent(wishMessage(item));
+      const win = window.open("about:blank", "_blank");
+      let number = "";
+      if (isApprover) {
+        try {
+          const s = await getDoc(doc(db, "contacts", item.personId));
+          if (s.exists()) number = waNumber(s.data().phone);
+        } catch (err) { /* fall back to picking the chat */ }
+      }
+      const url = `https://wa.me/${number}?text=${text}`;
+      if (win) win.location.href = url; else window.location.href = url;
+    });
+    return btn;
   }
 
   function loadImageFile(file) {
@@ -1792,19 +2472,25 @@ const db = getFirestore(fbApp);
     return { full: drawToJpeg(img, 480, false, 0.82), thumb: drawToJpeg(img, 96, true, 0.75) };
   }
 
-  async function submitPendingChange(summary, proposedPeople, extras) {
+  async function submitPendingChange(summary, proposedPeople, extras, personIds, stats) {
     const changeRef = doc(collection(db, "pendingChanges"));
     const e = extras || { photos: {}, thumbs: {}, contacts: {} };
-    await setDoc(changeRef, {
+    const u = auth.currentUser;
+    const data = {
       summary,
       proposedPeople: sanitizeForFirestore(proposedPeople),
       proposedPhotos: e.photos,
       proposedThumbs: e.thumbs,
       proposedContacts: e.contacts,
       submittedBy: currentUserEmail,
+      submittedByName: (u && u.displayName) || "",
       submittedAt: serverTimestamp(),
       status: "pending",
-    });
+      personIds: personIds || [],
+      stats: stats || {},
+    };
+    await commitWithLog([{ ref: changeRef, data }],
+      activityEntry("suggest", summary, personIds, {}, { changeId: changeRef.id }));
   }
 
   function updateAccountInfo() {
@@ -1831,21 +2517,25 @@ const db = getFirestore(fbApp);
       if (action === "delete") EXTRA_COLLECTIONS.forEach((col) => { extras[col][id] = null; });
     });
 
+    const fullSummary = (summary || "Change") + extrasSummaryNote(extras);
+    const stats = changeStats(changes, extras);
+    const personIds = Array.from(new Set([...changes.keys(), ...EXTRA_COLLECTIONS.flatMap((c) => Object.keys(extras[c] || {}))]));
+
     if (isApprover) {
-      const writes = [];
+      const ops = [];
       changes.forEach((action, id) => {
-        if (action === "delete") writes.push(deleteDoc(doc(db, "people", id)));
-        else writes.push(setDoc(doc(db, "people", id), sanitizeForFirestore(PEOPLE[id])));
+        ops.push({ ref: doc(db, "people", id), data: action === "delete" ? null : sanitizeForFirestore(PEOPLE[id]) });
       });
-      writes.push(...writeExtras(extras));
-      try { await Promise.all(writes); } catch (e) { alert("Could not save: " + e.message); }
+      ops.push(...extrasOps(extras));
+      try { await commitWithLog(ops, activityEntry("edit", fullSummary, personIds, stats)); }
+      catch (e) { alert("Could not save: " + e.message); }
       GENERATIONS = computeGenerations();
       render();
     } else {
       const proposedPeople = {};
       changes.forEach((action, id) => { proposedPeople[id] = action === "delete" ? null : PEOPLE[id]; });
       try {
-        await submitPendingChange(summary || "Requested change", proposedPeople, extras);
+        await submitPendingChange(fullSummary, proposedPeople, extras, personIds, stats);
         alert("Your change has been submitted for approval. It won't appear for others until an approver reviews it.");
       } catch (e) {
         alert("Could not submit your change: " + e.message);
@@ -2591,7 +3281,7 @@ const db = getFirestore(fbApp);
         summary.textContent = change.summary || "Requested change";
         const meta = document.createElement("div");
         meta.className = "pending-card-meta";
-        meta.textContent = `Submitted by ${change.submittedBy || "someone"}`;
+        meta.textContent = `Submitted by ${change.submittedByName ? change.submittedByName + " (" + change.submittedBy + ")" : change.submittedBy || "someone"}`;
         card.appendChild(summary);
         card.appendChild(meta);
 
@@ -2643,13 +3333,16 @@ const db = getFirestore(fbApp);
         approveBtn.addEventListener("click", async () => {
           approveBtn.disabled = true;
           try {
-            const writes = affected.map((pid) => {
+            const ops = affected.map((pid) => {
               const proposed = change.proposedPeople[pid];
-              return proposed ? setDoc(doc(db, "people", pid), sanitizeForFirestore(proposed)) : deleteDoc(doc(db, "people", pid));
+              return { ref: doc(db, "people", pid), data: proposed ? sanitizeForFirestore(proposed) : null };
             });
-            writes.push(...writeExtras(changeExtras));
-            await Promise.all(writes);
-            await setDoc(doc(db, "pendingChanges", change.id), { status: "approved" }, { merge: true });
+            ops.push(...extrasOps(changeExtras));
+            ops.push({ ref: doc(db, "pendingChanges", change.id), data: { status: "approved", reviewedBy: currentUserEmail, reviewedAt: serverTimestamp() }, merge: true });
+            const peopleActions = new Map(affected.map((pid) => [pid, change.proposedPeople[pid] ? "upsert" : "delete"]));
+            const ids = Array.from(new Set([...affected, ...EXTRA_COLLECTIONS.flatMap((c) => Object.keys(changeExtras[c] || {}))]));
+            await commitWithLog(ops, activityEntry("approve", change.summary || "Requested change", ids,
+              changeStats(peopleActions, changeExtras), { changeId: change.id, forName: submitterName(change) }));
             await loadPeopleFromFirestore();
             GENERATIONS = computeGenerations();
             renderPending();
@@ -2663,7 +3356,10 @@ const db = getFirestore(fbApp);
         rejectBtn.addEventListener("click", async () => {
           rejectBtn.disabled = true;
           try {
-            await setDoc(doc(db, "pendingChanges", change.id), { status: "rejected" }, { merge: true });
+            await commitWithLog(
+              [{ ref: doc(db, "pendingChanges", change.id), data: { status: "rejected", reviewedBy: currentUserEmail, reviewedAt: serverTimestamp() }, merge: true }],
+              activityEntry("reject", change.summary || "Requested change", change.personIds || affected, {},
+                { changeId: change.id, forName: submitterName(change) }));
             renderPending();
           } catch (e) {
             alert("Could not reject: " + e.message);
@@ -2676,6 +3372,10 @@ const db = getFirestore(fbApp);
         list.appendChild(card);
       });
     });
+  }
+
+  function submitterName(change) {
+    return (change.submittedByName || (change.submittedBy || "someone").split("@")[0]).slice(0, 100);
   }
 
   function refreshPendingBadge() {
@@ -2722,7 +3422,10 @@ const db = getFirestore(fbApp);
         rm.className = "rm-btn"; rm.type = "button"; rm.textContent = "Remove";
         rm.addEventListener("click", async () => {
           if (!confirm(`Remove approver access for ${r.id}? They can still view the tree, just not edit directly or approve changes.`)) return;
-          await deleteDoc(doc(db, "allowlist", r.id));
+          try {
+            await commitWithLog([{ ref: doc(db, "allowlist", r.id), data: null }],
+              activityEntry("access", `Removed ${r.id} as an approver`, [], {}));
+          } catch (e) { alert("Could not remove: " + e.message); }
           openAccessModal();
         });
         row.appendChild(label);
@@ -2747,7 +3450,10 @@ const db = getFirestore(fbApp);
     addBtn.addEventListener("click", async () => {
       const email = emailInput.value.trim().toLowerCase();
       if (!email || !email.includes("@")) return;
-      await setDoc(doc(db, "allowlist", email), { email, isApprover: true }, { merge: true });
+      try {
+        await commitWithLog([{ ref: doc(db, "allowlist", email), data: { email, isApprover: true }, merge: true }],
+          activityEntry("access", `Made ${email} an approver`, [], {}));
+      } catch (e) { alert("Could not add: " + e.message); return; }
       emailInput.value = "";
       openAccessModal();
     });
@@ -2851,6 +3557,7 @@ const db = getFirestore(fbApp);
       const data = {};
       snap.forEach((d) => { data[d.id] = d.data(); });
       PEOPLE = data;
+      SAVED_IDS = new Set(Object.keys(data));
       GENERATIONS = computeGenerations();
       render();
     });
@@ -2860,7 +3567,7 @@ const db = getFirestore(fbApp);
 
     const hashState = readHash();
     const startId = (hashState && PEOPLE[hashState.id]) ? hashState.id : ROOT_ID;
-    const startView = (hashState && ["explorer", "tree", "browse", "map", "timeline", "dashboard", "pending"].includes(hashState.view)) ? hashState.view : "explorer";
+    const startView = (hashState && ["explorer", "tree", "browse", "map", "timeline", "dashboard", "activity", "pending"].includes(hashState.view)) ? hashState.view : "explorer";
 
     state.history = [startId];
     state.historyIndex = 0;
@@ -2868,6 +3575,7 @@ const db = getFirestore(fbApp);
 
     setView(startView);
     updateGoToMeLabel();
+    showWhatsNew();
   }
 
   onAuthStateChanged(auth, (user) => {

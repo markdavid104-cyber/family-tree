@@ -49,6 +49,7 @@
         <button class="tab-btn" data-view="map">Map</button>
         <button class="tab-btn" data-view="timeline">Timeline</button>
         <button class="tab-btn" data-view="dashboard">Dashboard</button>
+        <button class="tab-btn" data-view="activity">Activity</button>
         <button class="tab-btn hidden" id="tab-pending" data-view="pending">Pending <span id="pending-count-badge" class="pending-count-badge hidden"></span></button>
       </nav>
 
@@ -61,6 +62,7 @@
           <button class="tab-btn mobile-menu-item" data-view="map">Map</button>
           <button class="tab-btn mobile-menu-item" data-view="timeline">Timeline</button>
           <button class="tab-btn mobile-menu-item" data-view="dashboard">Dashboard</button>
+          <button class="tab-btn mobile-menu-item" data-view="activity">Activity</button>
           <button class="tab-btn mobile-menu-item hidden" id="tab-pending-mobile" data-view="pending">Pending <span id="pending-count-badge-mobile" class="pending-count-badge hidden"></span></button>
         </div>
       </div>
@@ -83,6 +85,8 @@
   </header>
 
   <main id="app-main" class="hidden">
+
+    <div id="whats-new" class="whats-new hidden" role="status"></div>
 
     <!-- EXPLORER VIEW -->
     <section id="view-explorer" class="view">
@@ -177,6 +181,24 @@
     <!-- DASHBOARD VIEW -->
     <section id="view-dashboard" class="view hidden">
       <div id="dashboard-content" class="dashboard-content"></div>
+    </section>
+
+    <!-- ACTIVITY VIEW -->
+    <section id="view-activity" class="view hidden">
+      <div class="activity-toolbar">
+        <select id="activity-filter">
+          <option value="">Everything</option>
+          <option value="changes">Changes to the tree</option>
+          <option value="suggestions">Suggestions &amp; reviews</option>
+          <option value="access">Approver changes</option>
+        </select>
+        <input id="activity-search" type="text" placeholder="Filter by name…" autocomplete="off">
+        <span id="activity-count" class="browse-count"></span>
+        <span class="toolbar-spacer"></span>
+        <button id="btn-activity-refresh" class="ghost-btn">&#x21bb; Refresh</button>
+      </div>
+      <p class="activity-note">Every change to the tree is recorded here. Entries can't be edited or deleted by anyone using the app.</p>
+      <div id="activity-list" class="activity-list"></div>
     </section>
 
     <!-- PENDING CHANGES VIEW (approvers only) -->

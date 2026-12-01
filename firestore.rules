@@ -26,8 +26,23 @@ service cloud.firestore {
     // Pending changes can carry phone numbers/emails, so only approvers read them.
     match /pendingChanges/{changeId} {
       allow read: if isApprover();
-      allow create: if isSignedIn();
+      // A suggestion must be filed under the sender's own email.
+      allow create: if isSignedIn() && request.resource.data.submittedBy == request.auth.token.email;
       allow update, delete: if isApprover();
+    }
+
+    // Activity log: everyone signed in can read it. Entries can only be added,
+    // never changed or deleted, must carry the writer's own email and the
+    // server's clock, and only approvers can log approvals/edits/access changes.
+    match /activity/{entryId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.by == request.auth.token.email
+        && request.resource.data.at == request.time
+        && request.resource.data.keys().hasOnly(['type', 'summary', 'personIds', 'by', 'byName', 'at', 'stats', 'changeId', 'forName'])
+        && request.resource.data.summary is string && request.resource.data.summary.size() <= 300
+        && (request.resource.data.type == 'suggest' || isApprover());
+      allow update, delete: if false;
     }
 
     match /photos/{personId} {

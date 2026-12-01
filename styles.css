@@ -668,3 +668,83 @@ button { font-family: inherit; cursor: pointer; }
   .view-tabs { display: none; }
   .mobile-nav-wrap { display: block; margin-left: auto; }
 }
+
+/* ---------- Milestones, wishes, calendar ---------- */
+.upcoming-row .upcoming-label { min-width: 0; }
+.upcoming-row .upcoming-years { color: var(--text-dim); }
+.upcoming-row.milestone {
+  border-color: var(--accent);
+  background: linear-gradient(90deg, var(--focus-ring), var(--panel) 70%);
+  font-weight: 600;
+}
+.upcoming-row.milestone .upcoming-years { color: var(--accent-strong); font-weight: 600; }
+.wish-btn {
+  border: 1px solid #25D366; color: #128C7E; background: transparent;
+  border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 600;
+  white-space: nowrap; cursor: pointer; font-family: inherit;
+}
+.wish-btn:hover { background: #25D366; color: #fff; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .wish-btn { color: #4FE08A; } }
+:root[data-theme="dark"] .wish-btn { color: #4FE08A; }
+.upcoming-row .wish-btn { margin-left: auto; }
+.upcoming-row .wish-btn + .upcoming-days { margin-left: 0; }
+.upcoming-cal-bar { grid-column: 1 / -1; }
+
+.cal-form { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.cal-group { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px 10px; margin: 0; }
+.cal-group legend { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-dim); padding: 0 4px; }
+.cal-option { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; padding: 4px 0; cursor: pointer; }
+.cal-option input { margin-top: 3px; accent-color: var(--accent); }
+.cal-hint { font-size: 12px; color: var(--text-dim); margin-top: -6px; }
+.cal-count { font-size: 13px; margin-top: 12px; font-weight: 600; }
+
+/* ---------- What's new banner ---------- */
+.whats-new {
+  position: relative; background: var(--panel); border: 1px solid var(--accent);
+  border-left-width: 4px; border-radius: 10px; padding: 10px 40px 10px 14px; margin-bottom: 14px;
+  display: flex; flex-direction: column; gap: 6px; font-size: 14px;
+}
+.whats-new.hidden { display: none; }
+.whats-new-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.whats-new-label { cursor: pointer; }
+.whats-new-today.milestone .whats-new-label { font-weight: 600; color: var(--accent-strong); }
+.whats-new-link {
+  background: none; border: none; color: var(--accent-strong); font-weight: 600; cursor: pointer;
+  padding: 0; font-size: 14px; font-family: inherit; text-decoration: underline;
+}
+.whats-new-close {
+  position: absolute; top: 6px; right: 8px; background: none; border: none; color: var(--text-dim);
+  font-size: 16px; cursor: pointer; padding: 4px 6px; border-radius: 6px;
+}
+.whats-new-close:hover { background: var(--bg-alt); }
+
+/* ---------- Activity view ---------- */
+.activity-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.activity-toolbar select, .activity-toolbar input {
+  padding: 6px 10px; border-radius: 7px; border: 1px solid var(--border);
+  background: var(--panel); color: var(--text); font-size: 13px; font-family: inherit;
+}
+.activity-toolbar input { min-width: 180px; }
+.activity-note { font-size: 12px; color: var(--text-dim); margin: 0 0 12px; }
+.activity-list { display: flex; flex-direction: column; gap: 6px; max-width: 900px; }
+.activity-day {
+  font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-dim);
+  margin: 12px 0 2px; font-weight: 600;
+}
+.activity-day:first-child { margin-top: 0; }
+.activity-row {
+  display: flex; gap: 10px; align-items: flex-start; background: var(--panel);
+  border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 14px;
+}
+.activity-row.type-reject { opacity: 0.75; }
+.activity-icon { font-size: 16px; line-height: 1.3; width: 22px; text-align: center; flex-shrink: 0; }
+.activity-main { flex: 1; min-width: 0; }
+.activity-text { line-height: 1.4; overflow-wrap: anywhere; }
+.activity-chips { margin-top: 6px; }
+.activity-chips .modal-chip { font-size: 12px; padding: 2px 8px; }
+.activity-more { font-size: 12px; color: var(--text-dim); align-self: center; }
+.activity-time { font-size: 12px; color: var(--text-dim); white-space: nowrap; margin-top: 2px; }
+
+/* Map: no square focus box after clicking a pin (keyboard focus still shows a ring) */
+.leaflet-marker-icon:focus { outline: none; }
+.leaflet-marker-icon:focus-visible .map-pin-marker { box-shadow: 0 0 0 3px var(--focus-ring), 0 2px 6px rgba(0,0,0,0.5); }
