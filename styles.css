@@ -266,13 +266,15 @@ button { font-family: inherit; cursor: pointer; }
 .tree-canvas-wrap {
   position: relative;
   overflow: auto;
-  max-height: 68vh;
-  min-height: 220px;
+  height: calc(100vh - 170px);
+  min-height: 320px;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 12px;
   cursor: grab;
 }
+#view-tree:fullscreen { background: var(--bg); padding: 12px 16px; }
+#view-tree:fullscreen .tree-canvas-wrap { border-radius: 8px; }
 .tree-canvas-wrap.grabbing { cursor: grabbing; }
 .tree-canvas-wrap.grabbing * { cursor: grabbing !important; }
 

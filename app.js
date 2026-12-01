@@ -821,6 +821,7 @@ const db = getFirestore(fbApp);
 
     Object.values(nodes).forEach((n) => canvas.appendChild(renderTreeNodeBox(n)));
 
+    fitTreeHeight();
     const targetNode = nodes[centerId] || nodes[treeRootId];
     const wrap = document.getElementById("tree-canvas-wrap");
     if (targetNode) {
@@ -828,6 +829,31 @@ const db = getFirestore(fbApp);
       wrap.scrollLeft = Math.max(0, targetPx - wrap.clientWidth / 2);
       wrap.scrollTop = Math.max(0, targetNode.y - wrap.clientHeight / 2 + 20);
     }
+  }
+
+  // Stretch the tree area down to the bottom of the window (or the whole
+  // screen in full-screen mode) instead of sizing it to the expanded rows.
+  function fitTreeHeight() {
+    const wrap = document.getElementById("tree-canvas-wrap");
+    if (!wrap || !wrap.offsetParent) return;
+    const top = wrap.getBoundingClientRect().top;
+    wrap.style.height = Math.max(320, window.innerHeight - top - 16) + "px";
+  }
+  window.addEventListener("resize", () => { if (state.view === "tree") fitTreeHeight(); });
+
+  const treeView = document.getElementById("view-tree");
+  const fullscreenBtn = document.getElementById("btn-tree-fullscreen");
+  if (fullscreenBtn) {
+    if (!document.fullscreenEnabled) fullscreenBtn.classList.add("hidden");
+    fullscreenBtn.addEventListener("click", () => {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else treeView.requestFullscreen().catch(() => {});
+    });
+    document.addEventListener("fullscreenchange", () => {
+      const on = document.fullscreenElement === treeView;
+      fullscreenBtn.textContent = on ? "✕ Exit full screen" : "⛶ Full screen";
+      setTimeout(fitTreeHeight, 50);
+    });
   }
 
   function setTreeZoom(z) {

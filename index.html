@@ -107,6 +107,7 @@
         <button id="btn-zoom-out" class="ghost-btn" title="Zoom out">&minus;</button>
         <button id="btn-zoom-reset" class="ghost-btn" title="Reset zoom">100%</button>
         <button id="btn-zoom-in" class="ghost-btn" title="Zoom in">+</button>
+        <button id="btn-tree-fullscreen" class="ghost-btn" title="Use the whole screen">&#x26F6; Full screen</button>
       </div>
       <div id="tree-canvas-wrap" class="tree-canvas-wrap">
         <div id="tree-canvas" class="tree-canvas"></div>
@@ -202,6 +203,15 @@
     </div>
   </div>
 
+  <script>
+    // When an updated version takes over, reload once so the page and script match.
+    if ("serviceWorker" in navigator) {
+      var hadController = !!navigator.serviceWorker.controller, reloading = false;
+      navigator.serviceWorker.addEventListener("controllerchange", function () {
+        if (hadController && !reloading) { reloading = true; location.reload(); }
+      });
+    }
+  </script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script type="module" src="app.js"></script>
 </body>
